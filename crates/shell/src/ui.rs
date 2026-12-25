@@ -336,6 +336,10 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !shown.is_empty() {
             self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
         }
+        if let Some((l, r)) = t.preedit_range().filter(|_| on) {
+            let (l, r) = (x(l), x(r));
+            self.p.fill(rect(a.x + l - shift, a.cy() + size * 0.72, (r - l).max(2.0), 1.5), 0.75, self.c.accent);
+        }
         self.p.unclip();
         if on {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));

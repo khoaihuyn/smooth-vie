@@ -180,10 +180,30 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         let mut i = ICONINFO::default();
         GetIconInfo(icon, &mut i).ok()?;
         let color = (!i.hbmColor.is_invalid()).then(|| from_hbitmap(i.hbmColor)).flatten();
-        let mask = from_hbitmap(i.hbmMask);
+        let mask = (!i.hbmMask.is_invalid()).then(|| from_hbitmap(i.hbmMask)).flatten();
         let _ = DeleteObject(i.hbmColor.into());
         let _ = DeleteObject(i.hbmMask.into());
-        let mut p = color?;
+        let mut p = match color {
+            Some(c) => c,
+            None => {
+                // Monochrome icon: top half of `hbmMask` is AND, bottom half is XOR.
+                let m = mask?;
+                let h = m.h / 2;
+                if h == 0 {
+                    return None;
+                }
+                let half = (m.w * h * 4) as usize;
+                let mut bgra = vec![0u8; half];
+                for ((dst, and), xor) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(m.bgra[..half].as_chunks::<4>().0).zip(m.bgra[half..half * 2].as_chunks::<4>().0) {
+                    if and[0] == 0 {
+                        *dst = [xor[0], xor[1], xor[2], 255];
+                    } else if xor[0] != 0 {
+                        *dst = [255, 255, 255, 255];
+                    }
+                }
+                return Some(Pixels { w: m.w, h, bgra });
+            }
+        };
         if p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 0) {
             // An old icon without alpha: the mask says what is transparent.
             let m = mask?;

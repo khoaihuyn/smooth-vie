@@ -32,6 +32,12 @@ pub enum Ev {
     Wheel(isize, i32, i32, i32),
     Key(u16),
     Char(char),
+    /// Text being composed by an input method editor, and the caret inside it.
+    ImePreedit(String, usize),
+    /// Final text committed by an input method editor.
+    ImeCommit(String),
+    /// The input method editor finished composing.
+    ImeEnd,
     Active(isize, bool),
     /// The shell hook: code and window.
     Shell(u32, isize),
@@ -167,6 +173,32 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let s = if (0xDC00..0xE000).contains(&u) { &pair[..] } else { &pair[1..] };
                     if let Some(Ok(c)) = char::decode_utf16(s.iter().copied()).next() {
                         push(Ev::Char(c));
+                    }
+                }
+            }
+            WM_IME_SETCONTEXT => {
+                let l = LPARAM(l.0 & !(windows::Win32::UI::Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW as isize));
+                return DefWindowProcW(h, m, w, l);
+            }
+            WM_IME_STARTCOMPOSITION => return LRESULT(0),
+            WM_IME_ENDCOMPOSITION => push(Ev::ImeEnd),
+            WM_IME_COMPOSITION => {
+                use windows::Win32::UI::Input::Ime::*;
+                let flags = l.0 as u32;
+                if flags == 0 {
+                    push(Ev::ImePreedit(String::new(), 0));
+                } else {
+                    if flags & GCS_RESULTSTR.0 != 0 {
+                        if let Some(s) = ime_string(h, GCS_RESULTSTR) {
+                            push(Ev::ImeCommit(s));
+                        }
+                    }
+                    if flags & GCS_COMPSTR.0 != 0 {
+                        let s = ime_string(h, GCS_COMPSTR).unwrap_or_default();
+                        let cur = if flags & GCS_CURSORPOS.0 != 0 { ime_cursor(h, &s) } else { s.chars().count() };
+                        push(Ev::ImePreedit(s, cur));
+                    } else if flags & GCS_RESULTSTR.0 != 0 {
+                        push(Ev::ImeEnd);
                     }
                 }
             }
@@ -331,6 +363,51 @@ pub fn focus(h: isize) {
 pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }
+fn ime_string(h: HWND, kind: windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING) -> Option<String> {
+    use windows::Win32::UI::Input::Ime::*;
+    unsafe {
+        let c = ImmGetContext(h);
+        if c.is_invalid() {
+            return None;
+        }
+        let bytes = ImmGetCompositionStringW(c, kind, None, 0);
+        let out = match bytes.cmp(&0) {
+            std::cmp::Ordering::Greater => {
+                let mut buf = vec![0u16; (bytes as usize) / 2];
+                let n = ImmGetCompositionStringW(c, kind, Some(buf.as_mut_ptr() as _), (buf.len() * 2) as u32);
+                (n > 0).then(|| String::from_utf16_lossy(&buf[..(n as usize) / 2]))
+            }
+            std::cmp::Ordering::Equal => Some(String::new()),
+            std::cmp::Ordering::Less => None,
+        };
+        let _ = ImmReleaseContext(h, c);
+        out
+    }
+}
+fn ime_cursor(h: HWND, s: &str) -> usize {
+    use windows::Win32::UI::Input::Ime::*;
+    unsafe {
+        let c = ImmGetContext(h);
+        if c.is_invalid() {
+            return s.chars().count();
+        }
+        let pos = ImmGetCompositionStringW(c, GCS_CURSORPOS, None, 0);
+        let _ = ImmReleaseContext(h, c);
+        if pos < 0 {
+            return s.chars().count();
+        }
+        let utf16 = (pos as usize) & 0xffff;
+        let (mut units, mut chars) = (0, 0);
+        for ch in s.chars() {
+            if units >= utf16 {
+                break;
+            }
+            units += ch.len_utf16();
+            chars += 1;
+        }
+        chars
+    }
+}
 /// Tell the input method where the caret is, so its window opens next to it.
 pub fn caret(h: isize, x: i32, y: i32, height: i32) {
     use windows::Win32::UI::Input::Ime::*;
@@ -340,6 +417,17 @@ pub fn caret(h: isize, x: i32, y: i32, height: i32) {
             let p = POINT { x, y };
             let _ = ImmSetCompositionWindow(c, &COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: p, rcArea: Default::default() });
             let _ = ImmSetCandidateWindow(c, &CANDIDATEFORM { dwIndex: 0, dwStyle: CFS_EXCLUDE, ptCurrentPos: p, rcArea: RECT { left: x, top: y, right: x + 1, bottom: y + height } });
+            let _ = ImmReleaseContext(hwnd(h), c);
+        }
+    }
+}
+/// Drop any in-progress IME composition when leaving a field.
+pub fn ime_cancel(h: isize) {
+    use windows::Win32::UI::Input::Ime::*;
+    unsafe {
+        let c = ImmGetContext(hwnd(h));
+        if !c.is_invalid() {
+            let _ = ImmNotifyIME(c, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
             let _ = ImmReleaseContext(hwnd(h), c);
         }
     }

@@ -75,6 +75,9 @@ impl App {
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
+            Ev::ImePreedit(s, cur) => self.ime_preedit(&s, cur),
+            Ev::ImeCommit(s) => self.ime_commit(&s),
+            Ev::ImeEnd => self.ime_end(),
             _ => {}
         }
     }
@@ -630,6 +633,16 @@ impl App {
         if self.st.field == f {
             return;
         }
+        if let Some(old) = self.st.field {
+            if let Some(t) = self.st.drafts.get_mut(&old) {
+                if t.preedit.is_some() {
+                    t.finish_preedit();
+                    for s in &self.screens {
+                        win::ime_cancel(s.input);
+                    }
+                }
+            }
+        }
         self.commit_field();
         self.st.field = f;
         if let Some(f) = f {
@@ -641,6 +654,10 @@ impl App {
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
+        if t.preedit.is_some() {
+            t.finish_preedit();
+            win::ime_cancel(self.screens[n].input);
+        }
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
         t.place(sh.char_at(&shown, size, 400, x - left), select);
         self.dirty |= topic::EDIT;
@@ -682,17 +699,41 @@ impl App {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if self.shown.menu.is_some() {
-            return;
-        }
-        if self.st.field.is_none() {
-            self.set_field(self.home_field());
-        }
-        let Some(f) = self.st.field else { return };
+        let Some(f) = self.ime_field() else { return };
         self.show_focus(None);
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
         self.dirty |= topic::EDIT;
         self.edited(f);
+    }
+    fn ime_field(&mut self) -> Option<Field> {
+        if self.shown.menu.is_some() {
+            return None;
+        }
+        if self.st.field.is_none() {
+            self.set_field(self.home_field());
+        }
+        self.st.field
+    }
+    fn ime_preedit(&mut self, s: &str, cursor: usize) {
+        let Some(f) = self.ime_field() else { return };
+        self.show_focus(None);
+        self.st.drafts.entry(f).or_default().set_preedit(s, cursor);
+        self.dirty |= topic::EDIT;
+        self.edited(f);
+    }
+    fn ime_commit(&mut self, s: &str) {
+        let Some(f) = self.ime_field() else { return };
+        self.show_focus(None);
+        self.st.drafts.entry(f).or_default().commit_preedit(s);
+        self.dirty |= topic::EDIT;
+        self.edited(f);
+    }
+    fn ime_end(&mut self) {
+        let Some(f) = self.st.field else { return };
+        if self.st.drafts.get_mut(&f).is_some_and(TextBox::cancel_preedit) {
+            self.dirty |= topic::EDIT;
+            self.edited(f);
+        }
     }
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
@@ -713,6 +754,9 @@ impl App {
 
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
+        if k == VK_PROCESSKEY {
+            return;
+        }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;

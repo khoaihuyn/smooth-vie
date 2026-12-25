@@ -91,9 +91,14 @@ const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> Option<bool> {
+/// When `adopt` is true, an unknown `MODIFY` (already accepted by Explorer) is added instead of rejected.
+fn apply(list: &mut Vec<Icon>, r: &Request, adopt: bool, image: impl Fn(isize) -> Option<Pixels>, fallback: impl Fn(isize) -> (Option<Pixels>, String)) -> Option<bool> {
     let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
-    let at = list.iter().position(|i| if by_guid { i.guid == r.guid } else { i.hwnd == r.hwnd && i.uid == r.uid });
+    let at = if by_guid {
+        list.iter().position(|i| i.guid == r.guid).or_else(|| (r.hwnd != 0).then(|| list.iter().position(|i| i.hwnd == r.hwnd && i.uid == r.uid)).flatten())
+    } else {
+        list.iter().position(|i| i.hwnd == r.hwnd && i.uid == r.uid)
+    };
     match r.what {
         DELETE => at.map(|i| {
             list.remove(i);
@@ -104,7 +109,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             false
         }),
         ADD | MODIFY => {
-            if r.what == MODIFY && at.is_none() {
+            if r.what == MODIFY && at.is_none() && (!adopt || r.hwnd == 0) {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
@@ -113,6 +118,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             });
             let before = list[i].clone();
             let o = &mut list[i];
+            if by_guid {
+                o.guid = r.guid;
+            }
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
@@ -131,6 +139,15 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                     }
                 }
             }
+            if o.image.is_none() && o.hwnd != 0 {
+                let (pic, name) = fallback(o.hwnd);
+                if let Some(p) = pic {
+                    o.image = Some(p.into());
+                }
+                if o.tip.is_empty() && !name.is_empty() {
+                    o.tip = name;
+                }
+            }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
             }
@@ -143,6 +160,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
 struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
+    ticks: u32,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -160,13 +178,62 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 const RAISE: usize = 1;
+const DISCOVER: usize = 2;
+
+fn raise_front(h: HWND) {
+    unsafe {
+        if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h) {
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+fn broadcast_created() {
+    unsafe {
+        let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        if msg == 0 {
+            return;
+        }
+        let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
+        // Many apps (WinForms, Flutter, Electron) keep their tray window under HWND_MESSAGE,
+        // which HWND_BROADCAST does not reach.
+        let me = windows::Win32::System::Threading::GetCurrentProcessId();
+        let mut after = None;
+        while let Ok(w) = FindWindowExW(Some(HWND_MESSAGE), after, None, None) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(w, Some(&mut pid));
+            if pid != 0 && pid != me {
+                let _ = SendNotifyMessageW(w, msg, WPARAM(0), LPARAM(0));
+            }
+            after = Some(w);
+        }
+    }
+}
+fn process_fallback(h: isize) -> (Option<Pixels>, String) {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd(h), Some(&mut pid)) };
+    let Some(exe) = (pid != 0).then(|| crate::util::process_path(pid)).flatten() else { return (None, String::new()) };
+    (crate::apps::icon(&exe, 32), crate::wins::describe(&exe))
+}
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
+                if c.dwData == 3 && !c.lpData.is_null() {
+                    let b = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                    if let Some(msg) = b.get(4..8).map(|x| u32::from_le_bytes(x.try_into().unwrap())) {
+                        let (x, y) = crate::util::cursor();
+                        let pack = |v: i32| ((v as u16 as usize) | (((v + 1) as u16 as usize) << 16)) as isize;
+                        return match msg {
+                            1 => LRESULT(pack(x)),
+                            2 => LRESULT(pack(y)),
+                            _ => LRESULT(0),
+                        };
+                    }
+                }
                 let through = forward(m, w, l);
+                raise_front(h);
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
                 }
@@ -176,7 +243,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _))) {
+                    match apply(&mut host.icons, &r, through.0 != 0, |i| image::from_hicon(HICON(i as _)), process_fallback) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -195,12 +262,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 ok
             }
             WM_TIMER => {
-                // Explorer raises its own window now and then; whoever is in front gets the icons.
-                if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h) {
-                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if w.0 == DISCOVER {
+                    let _ = KillTimer(Some(h), DISCOVER);
+                    raise_front(h);
+                    broadcast_created();
+                    return LRESULT(0);
                 }
+                // Explorer raises its own window now and then; whoever is in front gets the icons.
+                raise_front(h);
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
+                    host.ticks = host.ticks.wrapping_add(1);
+                    if !host.ticks.is_multiple_of(10) {
+                        return None;
+                    }
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
@@ -234,21 +309,24 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post }));
+        let nc = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: hi.into(), lpszClassName: w!("TrayNotifyWnd"), ..Default::default() };
+        RegisterClassW(&nc);
+        HOST.set(Some(Host { icons: vec![], post, ticks: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
-        let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
+        let _ = CreateWindowExW(Default::default(), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
-        SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        SetTimer(Some(h), RAISE, 200, None);
+        SetTimer(Some(h), DISCOVER, 250, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
         }
         WINDOW.store(0, Relaxed);
+        let _ = UnregisterClassW(w!("TrayNotifyWnd"), Some(hi.into()));
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
     });
 }
@@ -346,13 +424,15 @@ mod tests {
     #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), false, |_| None, |_| (None, String::new()));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
+        assert_eq!(apply(&mut l, &parse(&wire(MODIFY, 9, 5, "Adopted")).unwrap(), true, |_| None, |_| (None, String::new())), Some(true));
+        assert_eq!((l.len(), l[0].tip.as_str()), (1, "Adopted"));
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]
@@ -367,7 +447,7 @@ mod tests {
             b
         };
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), false, |_| None, |_| (None, String::new()));
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
         assert_eq!((l.len(), l[0].hwnd, l[0].hidden), (1, 67296, false));
