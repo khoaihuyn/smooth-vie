@@ -326,6 +326,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let caret = x(t.caret);
         let marked = t.selection();
         let marked = (marked.0 != marked.1).then(|| (x(marked.0), x(marked.1)));
+        let preedit = t.preedit_range().filter(|_| on).map(|(l, r)| (x(l), x(r)));
         // Keep the caret in view.
         let shift = (caret - a.w + 4.0).max(0.0);
         self.out.edits.push((f, rect(a.x - shift, a.y, a.w + shift, a.h), size));
@@ -336,8 +337,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !shown.is_empty() {
             self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
         }
-        if let Some((l, r)) = t.preedit_range().filter(|_| on) {
-            let (l, r) = (x(l), x(r));
+        if let Some((l, r)) = preedit {
             self.p.fill(rect(a.x + l - shift, a.cy() + size * 0.72, (r - l).max(2.0), 1.5), 0.75, self.c.accent);
         }
         self.p.unclip();
