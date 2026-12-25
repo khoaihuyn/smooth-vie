@@ -33,18 +33,19 @@ fn searching(st: &State) -> bool {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let max_h = (ctx.h - crate::layout::STRIP - 20.0).max(240.0);
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD).min(max_h));
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(max_h))
 }
 
 pub fn draw(ui: &mut Ui) {

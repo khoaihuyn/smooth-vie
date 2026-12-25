@@ -79,6 +79,7 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    TrayRefresh,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -631,6 +632,7 @@ impl App {
                 }
             }
             Tick::TrayClick => self.tray_click = None,
+            Tick::TrayRefresh => tray::refresh(),
         }
     }
 
@@ -674,6 +676,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
+                self.after(Tick::TrayRefresh, 1500);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
@@ -695,6 +698,7 @@ impl App {
                 }
                 self.reserve();
                 self.after(Tick::Cover, 1500);
+                self.after(Tick::TrayRefresh, 1800);
             }
             Ev::Ending => {
                 self.screen_time();
@@ -1382,11 +1386,14 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Windows(_) => Island::Apps,
+            What::Start | What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
+            if let Some(r) = (what == What::Start).then(|| s.island(Island::Apps)).flatten() {
+                return Some(rect(r.x + 5.0, r.y, crate::views::bar::SLOT, r.h));
+            }
             s.island(island).or_else(|| s.island(Island::Pill))
         });
         let fresh = self.panel() != Some(&what);

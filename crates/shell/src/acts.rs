@@ -49,7 +49,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = matches!(w, What::Widget(smooth_core::config::Island::Apps)).then_some(at.from);
+                    let from = matches!(w, What::Start | What::Widget(smooth_core::config::Island::Apps)).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -118,11 +118,21 @@ impl App {
                 }
             }
             Act::Window(h) => {
-                self.close(false);
+                if self.panel() == Some(&What::Switcher) {
+                    self.end_switch();
+                } else {
+                    self.close(false);
+                }
                 wins::activate(h);
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
+                if self.panel() == Some(&What::Switcher) {
+                    self.st.switch.retain(|x| *x != h);
+                    self.switch_all.retain(|x| *x != h);
+                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                    self.dirty |= topic::VIEW;
+                }
                 self.after(Tick::Windows, 200);
             }
 
@@ -318,6 +328,7 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::RefreshTray => tray::refresh(),
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);

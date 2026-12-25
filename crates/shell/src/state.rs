@@ -202,6 +202,7 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    RefreshTray,
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),

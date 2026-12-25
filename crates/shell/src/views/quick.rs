@@ -12,7 +12,7 @@ const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
 fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| !i.hidden && !i.of_windows() && i.image.is_some()).map(|(i, _)| i).collect()
+    st.tray.iter().enumerate().filter(|(_, i)| !i.hidden && !i.of_windows() && (i.image.is_some() || !i.tip.is_empty())).map(|(i, _)| i).collect()
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor).or(st.screens.first())
@@ -178,7 +178,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     a.cut_top(4.0);
     let icons = tray(st);
     if !icons.is_empty() {
-        ui.text(tr("In the background"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        let mut h = a.cut_top(28.0).inset(4.0, 0.0);
+        ui.icon_button(h.cut_right(26.0).center(24.0, 24.0), g::RESTART, tr("Look again"), Act::RefreshTray).tip = Some(tr("Look again").into());
+        ui.text(tr("In the background"), h, 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
             for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
                 let t = &st.tray[*i];
@@ -187,7 +189,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
                 let s = ui.spot(q, &tip, 11.0, Act::Tray(*i));
                 s.alt = Act::TrayMenu(*i);
                 s.tip = Some(tip);
-                ui.picture(&IconRef::File(format!("tray:{i}")), q.center(20.0, 20.0));
+                if t.image.is_some() {
+                    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(20.0, 20.0));
+                } else {
+                    ui.p.icon(g::WINDOW, q.center(20.0, 20.0), 16.0, c.text);
+                }
             }
         }
         a.cut_top(8.0);
