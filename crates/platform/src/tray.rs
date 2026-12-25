@@ -200,18 +200,19 @@ fn broadcast_created() {
         if msg == 0 {
             return;
         }
-        let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
-        // Many apps (WinForms, Flutter, Electron) keep their tray window under HWND_MESSAGE,
-        // which HWND_BROADCAST does not reach.
+        // Walk top-level and message-only windows, skipping our own process so we never
+        // trigger our own `Ev::Explorer` handler (which drops and re-reserves the appbar strip).
         let me = windows::Win32::System::Threading::GetCurrentProcessId();
-        let mut after = None;
-        while let Ok(w) = FindWindowExW(Some(HWND_MESSAGE), after, None, None) {
-            let mut pid = 0;
-            GetWindowThreadProcessId(w, Some(&mut pid));
-            if pid != 0 && pid != me {
-                let _ = SendNotifyMessageW(w, msg, WPARAM(0), LPARAM(0));
+        for parent in [None, Some(HWND_MESSAGE)] {
+            let mut after = None;
+            while let Ok(w) = FindWindowExW(parent, after, None, None) {
+                let mut pid = 0;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                if pid != 0 && pid != me {
+                    let _ = SendNotifyMessageW(w, msg, WPARAM(0), LPARAM(0));
+                }
+                after = Some(w);
             }
-            after = Some(w);
         }
     }
 }
