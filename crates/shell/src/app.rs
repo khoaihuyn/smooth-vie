@@ -632,7 +632,7 @@ impl App {
                 }
             }
             Tick::TrayClick => self.tray_click = None,
-            Tick::TrayRefresh => tray::refresh(),
+            Tick::TrayRefresh => tray::refresh(false),
         }
     }
 

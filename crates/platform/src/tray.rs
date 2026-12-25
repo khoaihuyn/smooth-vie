@@ -5,6 +5,7 @@ use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -161,6 +162,7 @@ struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     ticks: u32,
+    discovered: Option<Instant>,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -179,8 +181,9 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 const RAISE: usize = 1;
 const DISCOVER: usize = 2;
-const DISCOVER_LATE: usize = 3;
 const WM_REFRESH: u32 = WM_APP + 1;
+/// Lively Wallpaper treats two TaskbarCreated broadcasts within 30 s as an Explorer crash loop.
+const COOLDOWN: Duration = Duration::from_secs(35);
 
 fn raise_front(h: HWND) -> bool {
     unsafe {
@@ -264,22 +267,42 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 ok
             }
             WM_REFRESH => {
-                let _ = raise_front(h);
-                broadcast_created();
-                let _ = raise_front(h);
-                LRESULT(0)
-            }
-            WM_TIMER => {
-                if w.0 == DISCOVER || w.0 == DISCOVER_LATE {
-                    let _ = KillTimer(Some(h), w.0);
+                let go = HOST.with_borrow_mut(|host| {
+                    let Some(host) = host else { return false };
+                    let due = w.0 != 0 || host.discovered.is_none_or(|t| t.elapsed() >= COOLDOWN);
+                    if due {
+                        host.discovered = Some(Instant::now());
+                    }
+                    due
+                });
+                if go {
                     let _ = raise_front(h);
                     broadcast_created();
                     let _ = raise_front(h);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                if w.0 == DISCOVER {
+                    let _ = KillTimer(Some(h), DISCOVER);
+                    let go = HOST.with_borrow_mut(|host| {
+                        let Some(host) = host else { return false };
+                        let due = host.discovered.is_none_or(|t| t.elapsed() >= COOLDOWN);
+                        if due {
+                            host.discovered = Some(Instant::now());
+                        }
+                        due
+                    });
+                    if go {
+                        let _ = raise_front(h);
+                        broadcast_created();
+                        let _ = raise_front(h);
+                    }
                     return LRESULT(0);
                 }
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
-                if raise_front(h) {
-                    SetTimer(Some(h), DISCOVER, 800, None);
+                if raise_front(h) && HOST.with_borrow(|host| host.as_ref().is_some_and(|h| h.icons.is_empty() && h.discovered.is_none_or(|t| t.elapsed() >= COOLDOWN))) {
+                    SetTimer(Some(h), DISCOVER, 1000, None);
                 }
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -326,7 +349,7 @@ pub fn start(post: Post<Event>) {
         RegisterClassW(&wc);
         let nc = WNDCLASSW { lpfnWndProc: Some(def_proc), hInstance: hi.into(), lpszClassName: w!("TrayNotifyWnd"), ..Default::default() };
         RegisterClassW(&nc);
-        HOST.set(Some(Host { icons: vec![], post, ticks: 0 }));
+        HOST.set(Some(Host { icons: vec![], post, ticks: 0, discovered: None }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -335,8 +358,7 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 200, None);
-        SetTimer(Some(h), DISCOVER, 300, None);
-        SetTimer(Some(h), DISCOVER_LATE, 2500, None);
+        SetTimer(Some(h), DISCOVER, 600, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
@@ -347,11 +369,11 @@ pub fn start(post: Post<Event>) {
     });
 }
 /// Ask programs to send their icons again.
-pub fn refresh() {
+pub fn refresh(force: bool) {
     let h = WINDOW.load(Relaxed);
     if h != 0 {
         unsafe {
-            let _ = PostMessageW(Some(hwnd(h)), WM_REFRESH, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(hwnd(h)), WM_REFRESH, WPARAM(force as usize), LPARAM(0));
         }
     }
 }
