@@ -172,6 +172,59 @@ impl Wave {
     }
 }
 
+/// A 3-blade fan icon spun by the compositor; once started it costs the program nothing.
+pub struct Spinner {
+    pub visual: SpriteVisual,
+    layer: Layer,
+    color: Cell<Color>,
+    rps: Cell<f32>,
+    size: (f32, f32),
+    scale: f32,
+}
+
+impl Spinner {
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, col: Color, rps: f32) -> Result<Spinner> {
+        let layer = gfx.layer()?;
+        let visual = layer.visual.clone();
+        let s = Spinner { visual, layer, color: Cell::new(col), rps: Cell::new(-1.0), size: (r.w / scale, r.h / scale), scale };
+        s.paint(col)?;
+        s.layer.stretch()?;
+        s.visual.SetOffset(v3(r.x, r.y))?;
+        s.visual.SetCenterPoint(v3(r.w / 2.0, r.h / 2.0))?;
+        s.spin(rps)?;
+        Ok(s)
+    }
+    fn paint(&self, col: Color) -> Result<()> {
+        let (w, h) = self.size;
+        self.layer.paint(w, h, self.scale * 2.0, |p| p.fan(p.area(), col))?;
+        self.visual.SetSize(v2(w * self.scale, h * self.scale))
+    }
+    fn spin(&self, rps: f32) -> Result<()> {
+        self.rps.set(rps);
+        if rps <= 0.001 {
+            return self.visual.StopAnimation(h!("RotationAngleInDegrees"));
+        }
+        let c = self.visual.Compositor()?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        let linear = c.CreateLinearEasingFunction()?;
+        a.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+        a.InsertExpressionKeyFrameWithEasingFunction(1.0, h!("this.StartingValue + 360"), &linear)?;
+        a.SetDuration(span(Duration::from_secs_f32(1.0 / rps)))?;
+        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        self.visual.StartAnimation(h!("RotationAngleInDegrees"), &a)
+    }
+    pub fn update(&self, col: Color, rps: f32) -> Result<()> {
+        if self.color.get() != col || self.layer.stale() {
+            self.color.set(col);
+            self.paint(col)?;
+        }
+        if (self.rps.get() - rps).abs() > 0.001 {
+            self.spin(rps)?;
+        }
+        Ok(())
+    }
+}
+
 /// A line of text too long for its place, passing by with soft edges.
 pub struct Marquee {
     pub visual: SpriteVisual,

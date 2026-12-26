@@ -87,6 +87,15 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st) {
+        let mut bar = a.cut_top(36.0);
+        if on == Tab::Notes && !st.notes.is_empty() {
+            let clear = bar.cut_right(36.0);
+            bar.cut_right(6.0);
+            ui.p.fill(clear, 12.0, c.well);
+            ui.p.icon(g::CLOSE, clear, 13.5, c.dim);
+            let s = ui.spot(clear, tr("Clear everything"), 12.0, Act::NotesClear);
+            s.tip = Some(tr("Clear everything").into());
+        }
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
@@ -98,7 +107,7 @@ pub fn draw(ui: &mut Ui) {
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
             })
             .collect();
-        ui.segments(a.cut_top(36.0), &items);
+        ui.segments(bar, &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
@@ -119,7 +128,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
@@ -321,7 +330,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }

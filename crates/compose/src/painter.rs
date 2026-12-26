@@ -296,6 +296,33 @@ impl<'a> Painter<'a> {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
         self.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col);
     }
+    /// A crisp 3-blade propeller fan centred in `a`, with a hollow hub.
+    pub fn fan(&self, a: Rect, col: Color) {
+        if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
+            return;
+        }
+        let Some(b) = self.brush(col) else { return };
+        let (cx, cy) = (a.cx(), a.cy());
+        let rad = (a.w.min(a.h) / 2.0 - 0.5).max(1.0);
+        for k in 0..3 {
+            let a0 = k as f32 * std::f32::consts::TAU / 3.0;
+            let pt = |r: f32, da: f32| {
+                let (s, c) = (a0 + da).sin_cos();
+                v2(cx + rad * r * c, cy + rad * r * s)
+            };
+            let g = self.path(|s| unsafe {
+                s.BeginFigure(pt(0.23, -0.20), D2D1_FIGURE_BEGIN_FILLED);
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(0.62, -0.58), point2: pt(1.05, -0.18), point3: pt(0.96, 0.36) });
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(0.80, 0.72), point2: pt(0.42, 0.38), point3: pt(0.23, 0.22) });
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            });
+            if let Some(g) = g {
+                unsafe { self.dc.FillGeometry(&g, &b, None) }
+            }
+        }
+        let hub = D2D1_ELLIPSE { point: v2(cx, cy), radiusX: rad * 0.18, radiusY: rad * 0.18 };
+        unsafe { self.dc.DrawEllipse(&hub, &b, rad * 0.14, None) }
+    }
     /// A smooth line through `values` (0..=1, left to right), optionally with a soft fill below.
     pub fn chart(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {
         if values.len() < 2 {

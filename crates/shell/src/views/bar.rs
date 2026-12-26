@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
@@ -167,6 +167,33 @@ pub fn temp_color(c: &Palette, t: u32, normal: Color) -> Color {
     } else {
         normal
     }
+}
+/// Round RPM to the nearest 500-RPM tier; 0 stays 0 and any running fan is at least 500.
+pub fn fan_tier(rpm: u32) -> u32 {
+    if rpm == 0 {
+        0
+    } else {
+        ((rpm + 250) / 500).max(1) * 500
+    }
+}
+/// Visual revolutions per second, strictly proportional to the 500-RPM tier.
+pub fn fan_rps(tier: u32) -> f32 {
+    if tier == 0 {
+        0.0
+    } else {
+        (tier as f32 / 2000.0).min(3.5)
+    }
+}
+/// Colour of the spinning fan icon, stepping across vibrant stops every 500 RPM.
+pub fn fan_color(c: &Palette, tier: u32) -> Color {
+    if tier == 0 {
+        return c.dim;
+    }
+    let (s1, s3, s5) = if c.dark { (0x38bdf8, 0xa3e635, 0xfb923c) } else { (0x0284c7, 0x65a30d, 0xea580c) };
+    let stops = [c.accent, rgb(s1), c.good, rgb(s3), c.warn, rgb(s5), c.bad];
+    let t = (tier.saturating_sub(500) as f32 / 1000.0).clamp(0.0, (stops.len() - 1) as f32);
+    let i = (t.floor() as usize).min(stops.len() - 2);
+    stops[i].mix(stops[i + 1], t - i as f32)
 }
 /// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
 pub fn load_track(c: &Palette, v: f32) -> Color {
@@ -379,9 +406,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Fan => {
             let fan = st.stats.fan;
-            let col = if fan.live() { temp_color(&c, fan.cpu_temp.max(fan.gpu_temp), c.accent) } else { c.dim };
-            f.icon(g::SPEED, 15.0, col);
-            f.gap(6.0);
+            let avg = (fan.cpu_rpm + fan.gpu_rpm) / 2;
+            let tier = if fan.live() { fan_tier(avg) } else { 0 };
+            let (col, rps) = (fan_color(&c, tier), fan_rps(tier));
+            f.add(19.0, |ui, r| ui.out.spinner = Some((r.center(19.0, 19.0), col, rps)));
+            f.gap(7.0);
             if fan.live() {
                 f.sized(&format!("{}/{} RPM", fan.cpu_rpm, fan.gpu_rpm), "8888/8888 RPM", 12.5, 600, c.text);
                 f.gap(8.0);
@@ -797,5 +826,11 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn fan_tiers_step_every_500_rpm() {
+        assert_eq!([0, 1, 249, 749, 750, 4477, 5769].map(super::fan_tier), [0, 500, 500, 500, 1000, 4500, 6000]);
+        assert_eq!(super::fan_rps(0), 0.0);
+        assert!(super::fan_rps(500) < super::fan_rps(2500) && super::fan_rps(2500) < super::fan_rps(5500));
     }
 }

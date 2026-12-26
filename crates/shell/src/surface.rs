@@ -4,7 +4,7 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Spinner, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -237,6 +237,7 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    spinner: Option<(Rect, Spinner)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -266,6 +267,7 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            spinner: None,
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -393,6 +395,28 @@ impl Page {
             None => {
                 if let Some(w) = self.wave.take() {
                     self.drop_part(&w.2.visual);
+                }
+            }
+        }
+        match self.out.spinner {
+            Some((r, c, rps)) => {
+                let r = px(r, k);
+                let rps = if cx.motion.reduced { 0.0 } else { rps };
+                match &mut self.spinner {
+                    Some((at, s)) if *at == r => s.update(c, rps)?,
+                    _ => {
+                        if let Some(s) = self.spinner.take() {
+                            self.drop_part(&s.1.visual);
+                        }
+                        let s = Spinner::new(cx.gfx, r, k, c, rps)?;
+                        kids.InsertAtTop(&s.visual)?;
+                        self.spinner = Some((r, s));
+                    }
+                }
+            }
+            None => {
+                if let Some(s) = self.spinner.take() {
+                    self.drop_part(&s.1.visual);
                 }
             }
         }
