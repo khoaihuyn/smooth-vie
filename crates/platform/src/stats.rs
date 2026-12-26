@@ -20,6 +20,22 @@ pub struct Disk {
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Fan {
+    pub cpu_rpm: u32,
+    pub gpu_rpm: u32,
+    pub cpu_duty: u32,
+    pub gpu_duty: u32,
+    pub cpu_temp: u32,
+    pub gpu_temp: u32,
+    /// UTC seconds of the reading; 0 when no live sensor is active.
+    pub at: i64,
+}
+impl Fan {
+    pub fn live(&self) -> bool {
+        self.at > 0
+    }
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
     /// 0–1.
@@ -30,6 +46,7 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    pub fan: Fan,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -80,7 +97,7 @@ impl Sampler {
         self.net = Some((rx, tx, now));
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up, fan: read_fan() }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -206,6 +223,33 @@ pub fn disks() -> Vec<Disk> {
         .collect()
 }
 
+fn parse_fan(text: &str, now: i64) -> Fan {
+    let mut f = Fan::default();
+    for line in text.lines() {
+        let Some((k, v)) = line.trim().split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        match k {
+            "cpu_rpm" => f.cpu_rpm = v.parse().unwrap_or(0),
+            "gpu_rpm" => f.gpu_rpm = v.parse().unwrap_or(0),
+            "cpu_duty" => f.cpu_duty = v.parse::<u32>().unwrap_or(0).min(100),
+            "gpu_duty" => f.gpu_duty = v.parse::<u32>().unwrap_or(0).min(100),
+            "cpu_temp" => f.cpu_temp = v.parse().unwrap_or(0),
+            "gpu_temp" => f.gpu_temp = v.parse().unwrap_or(0),
+            "at" => f.at = v.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    if f.at <= 0 || (now > 0 && (now - f.at > 15 || f.at - now > 60)) {
+        return Fan::default();
+    }
+    f
+}
+
+fn read_fan() -> Fan {
+    let Ok(text) = std::fs::read_to_string(crate::util::data_dir().join("fan.txt")) else { return Fan::default() };
+    parse_fan(&text, crate::util::now())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +262,14 @@ mod tests {
         assert_eq!(busy((10, 100), (10, 100)), 0.0);
         // After a drive was taken out and another has its number.
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
+    }
+    #[test]
+    fn fan_file_is_parsed_and_stale_readings_are_dropped() {
+        let s = "cpu_rpm=5454\ngpu_rpm=5769\ncpu_duty=81\ngpu_duty=120\ncpu_temp=70\ngpu_temp=62\nat=1000\n";
+        let f = parse_fan(s, 1005);
+        assert!(f.live());
+        assert_eq!((f.cpu_rpm, f.gpu_rpm, f.cpu_duty, f.gpu_duty, f.cpu_temp, f.gpu_temp), (5454, 5769, 81, 100, 70, 62));
+        assert!(!parse_fan(s, 1020).live());
+        assert!(!parse_fan("", 1005).live());
     }
 }

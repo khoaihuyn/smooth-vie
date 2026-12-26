@@ -92,6 +92,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Fan if s.fan.live() => format!("CPU {} RPM {}°C, GPU {} RPM {}°C", s.fan.cpu_rpm, s.fan.cpu_temp, s.fan.gpu_rpm, s.fan.gpu_temp),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -131,6 +132,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Fan => w("Fans"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -155,6 +157,15 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
         c.warn
     } else {
         c.accent
+    }
+}
+pub fn temp_color(c: &Palette, t: u32, normal: Color) -> Color {
+    if t >= 88 {
+        c.bad
+    } else if t >= 75 {
+        c.warn
+    } else {
+        normal
     }
 }
 /// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
@@ -364,6 +375,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Fan => {
+            let fan = st.stats.fan;
+            f.icon(g::SPEED, 15.0, c.dim);
+            f.gap(6.0);
+            if fan.live() {
+                f.sized(&format!("{}/{} RPM", fan.cpu_rpm, fan.gpu_rpm), "8888/8888 RPM", 12.5, 600, c.text);
+                f.gap(8.0);
+                f.sized(&format!("{}°", fan.cpu_temp), "88°", 12.5, 600, temp_color(&c, fan.cpu_temp, c.dim));
+                f.text("/", 12.0, 400, c.faint);
+                f.sized(&format!("{}°", fan.gpu_temp), "88°", 12.5, 600, temp_color(&c, fan.gpu_temp, c.dim));
+            } else {
+                f.text("—", 13.0, 400, c.dim);
             }
         }
         Island::Ai => {

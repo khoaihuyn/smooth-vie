@@ -374,6 +374,7 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    pub fans: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
@@ -463,6 +464,7 @@ impl State {
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
+            fans: Default::default(),
             top: vec![],
             notes: vec![],
             notes_denied: false,
