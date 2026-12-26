@@ -101,7 +101,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 while h.len() < 60 {
                     h.insert(0, 0.0);
                 }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
+                ui.p.chart(rect(r.x + 12.0, r.y + 22.0, r.w - 24.0, r.h - 34.0), &h, 2.0, col, k == 0);
             }
             ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
             for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
@@ -124,7 +124,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 while h.len() < 60 {
                     h.insert(0, 0.0);
                 }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
+                ui.p.chart(rect(r.x + 12.0, r.y + 22.0, r.w - 24.0, r.h - 34.0), &h, 2.0, col, k == 0);
             }
             ui.right(&format!("{} RPM", peak.round() as u32), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
             let cards = [("CPU", fan.cpu_rpm, fan.cpu_temp, fan.cpu_duty, c.accent), ("GPU", fan.gpu_rpm, fan.gpu_temp, fan.gpu_duty, c.good)];

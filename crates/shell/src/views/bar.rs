@@ -379,7 +379,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Fan => {
             let fan = st.stats.fan;
-            f.icon(g::SPEED, 15.0, c.dim);
+            let col = if fan.live() { temp_color(&c, fan.cpu_temp.max(fan.gpu_temp), c.accent) } else { c.dim };
+            f.icon(g::SPEED, 15.0, col);
             f.gap(6.0);
             if fan.live() {
                 f.sized(&format!("{}/{} RPM", fan.cpu_rpm, fan.gpu_rpm), "8888/8888 RPM", 12.5, 600, c.text);
