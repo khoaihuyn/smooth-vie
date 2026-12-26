@@ -159,14 +159,24 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
         c.accent
     }
 }
-pub fn temp_color(c: &Palette, t: u32, normal: Color) -> Color {
-    if t >= 88 {
-        c.bad
-    } else if t >= 75 {
-        c.warn
-    } else {
-        normal
+const HEAT: [Color; 4] = [rgb(0x33ff33), rgb(0xffff33), rgb(0xffcc33), rgb(0xff0000)];
+fn heat(t: f32) -> Color {
+    let last = (HEAT.len() - 1) as f32;
+    if t <= 0.0 {
+        return HEAT[0];
     }
+    if t >= last {
+        return HEAT[HEAT.len() - 1];
+    }
+    let i = (t.floor() as usize).min(HEAT.len() - 2);
+    HEAT[i].mix(HEAT[i + 1], t - i as f32)
+}
+/// Colour for CPU/GPU temperature across 50-60-70-80°C (`#33FF33 -> #FFFF33 -> #FFCC33 -> #FF0000`).
+pub fn temp_color(_c: &Palette, t: u32, normal: Color) -> Color {
+    if t == 0 {
+        return normal;
+    }
+    heat(t.saturating_sub(50) as f32 / 10.0)
 }
 /// Round RPM to the nearest 500-RPM tier; 0 stays 0 and any running fan is at least 500.
 pub fn fan_tier(rpm: u32) -> u32 {
@@ -189,14 +199,7 @@ pub fn fan_color(c: &Palette, tier: u32) -> Color {
     if tier == 0 {
         return c.dim;
     }
-    if tier >= 5500 {
-        return rgb(0xff0000);
-    }
-    let stops = [rgb(0x33ff33), rgb(0xffff33), rgb(0xffcc33), rgb(0xff0000)];
-    let last = (stops.len() - 1) as f32;
-    let t = (tier.saturating_sub(500) as f32 * last / 5000.0).clamp(0.0, last);
-    let i = (t.floor() as usize).min(stops.len() - 2);
-    stops[i].mix(stops[i + 1], t - i as f32)
+    heat(tier.saturating_sub(500) as f32 * 3.0 / 5000.0)
 }
 /// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
 pub fn load_track(c: &Palette, v: f32) -> Color {
@@ -839,5 +842,6 @@ mod tests {
         let p = smooth_core::color::Palette::new(true, smooth_core::color::rgb(0x7aa2f7), 0.6);
         assert_eq!(super::fan_color(&p, 500), smooth_core::color::rgb(0x33ff33));
         assert_eq!(super::fan_color(&p, 5500), smooth_core::color::rgb(0xff0000));
+        assert_eq!([50, 60, 70, 80].map(|t| super::temp_color(&p, t, p.dim)), [0x33ff33, 0xffff33, 0xffcc33, 0xff0000].map(smooth_core::color::rgb));
     }
 }
