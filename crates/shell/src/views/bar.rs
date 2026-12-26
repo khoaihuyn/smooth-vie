@@ -186,12 +186,12 @@ pub fn fan_tier(rpm: u32) -> u32 {
         ((rpm + 250) / 500).max(1) * 500
     }
 }
-/// Visual revolutions per second: `(tier / 15)` RPM converted to rev/s (`tier / 900`).
+/// Visual revolutions per second: `(tier / 25)` RPM converted to rev/s (`tier / 1500`).
 pub fn fan_rps(tier: u32) -> f32 {
     if tier == 0 {
         0.0
     } else {
-        (tier as f32 / 900.0).min(12.0)
+        (tier as f32 / 1500.0).min(12.0)
     }
 }
 /// Colour of the spinning fan icon across `#33FF33 -> #FFFF33 -> #FFCC33 -> #FF0000` (500..=5500 RPM).
@@ -837,7 +837,7 @@ mod tests {
     fn fan_tiers_step_every_500_rpm() {
         assert_eq!([0, 1, 249, 749, 750, 4477, 5769].map(super::fan_tier), [0, 500, 500, 500, 1000, 4500, 6000]);
         assert_eq!(super::fan_rps(0), 0.0);
-        assert!((super::fan_rps(4500) - 5.0).abs() < 1e-4);
+        assert!((super::fan_rps(4500) - 3.0).abs() < 1e-4);
         assert!(super::fan_rps(500) < super::fan_rps(2500) && super::fan_rps(2500) < super::fan_rps(5500));
         let p = smooth_core::color::Palette::new(true, smooth_core::color::rgb(0x7aa2f7), 0.6);
         assert_eq!(super::fan_color(&p, 500), smooth_core::color::rgb(0x33ff33));
