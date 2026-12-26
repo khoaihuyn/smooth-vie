@@ -184,14 +184,18 @@ pub fn fan_rps(tier: u32) -> f32 {
         (tier as f32 / 2000.0).min(3.5)
     }
 }
-/// Colour of the spinning fan icon, stepping across vibrant stops every 500 RPM.
+/// Colour of the spinning fan icon, reaching red at 5500 RPM.
 pub fn fan_color(c: &Palette, tier: u32) -> Color {
     if tier == 0 {
         return c.dim;
     }
+    if tier >= 5500 {
+        return c.bad;
+    }
     let (s1, s3, s5) = if c.dark { (0x38bdf8, 0xa3e635, 0xfb923c) } else { (0x0284c7, 0x65a30d, 0xea580c) };
     let stops = [c.accent, rgb(s1), c.good, rgb(s3), c.warn, rgb(s5), c.bad];
-    let t = (tier.saturating_sub(500) as f32 / 1000.0).clamp(0.0, (stops.len() - 1) as f32);
+    let last = (stops.len() - 1) as f32;
+    let t = (tier.saturating_sub(500) as f32 * last / 5000.0).clamp(0.0, last);
     let i = (t.floor() as usize).min(stops.len() - 2);
     stops[i].mix(stops[i + 1], t - i as f32)
 }
@@ -832,5 +836,7 @@ mod tests {
         assert_eq!([0, 1, 249, 749, 750, 4477, 5769].map(super::fan_tier), [0, 500, 500, 500, 1000, 4500, 6000]);
         assert_eq!(super::fan_rps(0), 0.0);
         assert!(super::fan_rps(500) < super::fan_rps(2500) && super::fan_rps(2500) < super::fan_rps(5500));
+        let p = smooth_core::color::Palette::new(true, smooth_core::color::rgb(0x7aa2f7), 0.6);
+        assert_eq!(super::fan_color(&p, 5500), p.bad);
     }
 }
