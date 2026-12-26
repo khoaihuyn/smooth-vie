@@ -37,6 +37,7 @@ pub mod g {
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
     pub const DOWN: char = '\u{E70D}';
+    pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
@@ -263,13 +264,16 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         self.spot(r, label, q, act)
     }
-    pub fn toggle(&mut self, r: Rect, on: bool, label: &str, act: Act) {
-        let t = rect(r.right() - 42.0, r.cy() - 12.0, 42.0, 24.0);
+    /// The whole row is interactive. Padding positions only the switch itself.
+    pub fn toggle(&mut self, r: Rect, pad: f32, radius: f32, on: bool, label: &str, act: Act) {
+        self.draw_toggle(r, pad, on);
+        self.spot(r, label, radius, act).role = Role::Toggle(on);
+    }
+    fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
+        let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
         self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
-        let s = self.spot(r, label, 12.0, act);
-        s.role = Role::Toggle(on);
     }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {

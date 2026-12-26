@@ -143,10 +143,56 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
+        "media-preview" | "media-paused" => {
+            let id = "MSEdge";
+            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
+            st.owner.insert(401, id.into());
+            st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
+            What::Windows(id.into())
+        }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "tray-quick" | "tray-pins" | "tray-bar" => {
+            for (id, label) in [
+                ("Microsoft.Windows.Explorer", "Explorer"),
+                (r"C:\Windows\System32\notepad.exe", "Notepad"),
+                (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
+                ("MSEdge", "Microsoft Edge"),
+                (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
+                (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
+            ] {
+                let Some(p) = crate::icons::load(id) else { continue };
+                let i = st.tray.len();
+                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+                let mut icon = os::tray::Icon::default();
+                icon.tip = label.into();
+                icon.pin_key = id.into();
+                icon.image = Some(Arc::new(p));
+                st.tray.push(icon);
+                if matches!(i, 0 | 2 | 3) {
+                    st.cfg.bar.toggle_tray_pin(id);
+                }
+            }
+            match name {
+                "tray-bar" => {
+                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
+                    st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
+                    st.code = None;
+                    return Some(vec![]);
+                }
+                "tray-quick" => What::Quick(Quick::Main),
+                _ => What::Quick(Quick::Tray),
+            }
+        }
         "wifi" => What::Quick(Quick::Wifi),
         "bluetooth" => What::Quick(Quick::Bluetooth),
+        "mixer" | "mixer-empty" => {
+            st.mixer = true;
+            if name == "mixer-empty" {
+                st.sound.sessions.clear();
+            }
+            What::Quick(Quick::Main)
+        }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
@@ -438,7 +484,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
-    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false });
+    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false, accent: None });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
@@ -556,8 +602,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
-    let disk = |letter, label: &str, free, total| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953), disk('D', "Games", 120, 1862)], down: 1.4e6, up: 9.2e4 };
+    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
+    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -565,8 +611,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })
         .collect();
     let utc = os::util::now();
-    let note =
-        |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note { id, app: app.into(), aumid: aumid.into(), title: title.into(), body: body.into(), at: utc - ago, face: None };
+    let note = |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note {
+        id,
+        app: app.into(),
+        aumid: aumid.into(),
+        title: title.into(),
+        body: body.into(),
+        at: utc - ago,
+        face: None,
+        link: None,
+    };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),

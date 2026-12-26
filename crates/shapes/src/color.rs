@@ -104,7 +104,10 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
 /// Same hue, in the range where it works as an accent on dark and light glass.
 pub fn vivid(c: Color) -> Color {
     let (h, s, l) = c.hsl();
-    let mut out = Color::from_hsl(h, s.clamp(0.55, 0.85), l.clamp(0.58, 0.68));
+    readable(Color::from_hsl(h, s.clamp(0.55, 0.85), l.clamp(0.58, 0.68)))
+}
+/// Same colour, only lighter where it would be lost on dark glass. A grey one stays grey.
+pub fn readable(mut out: Color) -> Color {
     // Blues and violets look darker than their lightness says.
     for _ in 0..8 {
         if out.contrast(rgb(0x131318)) >= 5.0 {
@@ -211,6 +214,13 @@ mod tests {
             let (h, s, l) = rgb(c).hsl();
             assert_eq!(Color::from_hsl(h, s, l).hex(), rgb(c).hex());
         }
+    }
+    #[test]
+    fn a_dull_colour_becomes_readable_and_keeps_its_hue() {
+        let c = readable(rgb(0x7b797d));
+        assert!(c.contrast(rgb(0x131318)) >= 5.0);
+        assert!(c.hsl().1 < 0.1, "grey stays grey");
+        assert_eq!(readable(Color::WHITE), Color::WHITE);
     }
     #[test]
     fn accent_follows_the_image() {

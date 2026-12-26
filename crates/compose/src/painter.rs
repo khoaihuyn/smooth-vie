@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
+const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -88,7 +89,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(ICONS)
+                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {

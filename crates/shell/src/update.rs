@@ -109,7 +109,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
-    let _ = std::fs::remove_file(&old);
+    make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
@@ -120,6 +120,13 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         let _ = std::fs::rename(&old, exe);
         e.to_string()
     })
+}
+/// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
+fn make_room(old: &Path, time: Duration) {
+    let since = Instant::now();
+    while std::fs::remove_file(old).is_err() && old.exists() && since.elapsed() < time {
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 /// What a program answers to `--version`, if it does so within a moment.
 fn says(exe: &Path) -> Option<String> {
@@ -189,6 +196,23 @@ mod tests {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
+    }
+    /// Two updates in a row: the second one waits for the watch of the first to end.
+    #[test]
+    fn waits_for_a_file_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let old = std::env::temp_dir().join(format!("smooth-room-{}.exe", std::process::id()));
+        std::fs::write(&old, "the one before").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&old).unwrap();
+        make_room(&old, Duration::from_millis(100));
+        assert!(old.exists());
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        make_room(&old, Duration::from_secs(20));
+        assert!(!old.exists());
+        t.join().unwrap();
     }
     /// Something that is not the program must leave the running one alone.
     #[test]

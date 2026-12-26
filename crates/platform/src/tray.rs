@@ -14,11 +14,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Icon {
     pub hwnd: isize,
     pub uid: u32,
     guid: u128,
+    /// Window handles, list positions and tooltips can all change during a session.
+    pub pin_key: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -27,10 +29,28 @@ pub struct Icon {
 }
 
 impl Icon {
+    pub fn available(&self) -> bool {
+        !self.hidden && !self.of_windows() && (self.image.is_some() || !self.tip.is_empty())
+    }
+
     /// Volume, network, battery and notifications, which Windows itself puts there.
     pub fn of_windows(&self) -> bool {
         (0x7820_AE73..=0x7820_AE76).contains(&(self.guid as u32))
     }
+}
+
+fn pin_key(r: &Request, by_guid: bool) -> String {
+    if by_guid {
+        return format!("guid:{:032x}", r.guid);
+    }
+    let h = hwnd(r.hwnd);
+    if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
+        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+    }
+    // A higher-integrity process may not allow a query for its executable.
+    let mut name = [0u16; 256];
+    let len = unsafe { GetClassNameW(h, &mut name) };
+    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +134,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, adopt: bool, image: impl Fn(isize) -
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, tip: String::new(), image: None, hidden: false, callback: 0, version: 0 });
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, pin_key: pin_key(r, by_guid), ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -177,6 +197,19 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         SendMessageTimeoutW(h, m, w, l, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out));
     }
     LRESULT(out as isize)
+}
+
+/// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
+/// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again.
+unsafe fn lend_tasks(h: HWND) {
+    const NAME: PCWSTR = w!("TaskbandHWND");
+    unsafe {
+        let real = explorer().map(|e| GetPropW(e, NAME)).unwrap_or_default();
+        if real == GetPropW(h, NAME) {
+            return;
+        }
+        let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
+    }
 }
 
 const RAISE: usize = 1;
@@ -301,6 +334,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     return LRESULT(0);
                 }
+                lend_tasks(h);
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
                 if raise_front(h) && HOST.with_borrow(|host| host.as_ref().is_some_and(|h| h.icons.is_empty() && h.discovered.is_none_or(|t| t.elapsed() >= COOLDOWN))) {
                     SetTimer(Some(h), DISCOVER, 1000, None);
@@ -325,6 +359,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = RemovePropW(h, w!("TaskbandHWND"));
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -356,6 +391,7 @@ pub fn start(post: Post<Event>) {
         let _ = CreateWindowExW(Default::default(), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+        lend_tasks(h);
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 200, None);
@@ -506,8 +542,12 @@ mod tests {
         let mut l = vec![];
         let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), false, |_| None, |_, _| (None, String::new()));
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
+        let key = l[0].pin_key.clone();
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
         assert_eq!((l.len(), l[0].hwnd, l[0].hidden), (1, 67296, false));
+        go(&mut l, named(DELETE, 67296, 0));
+        go(&mut l, named(ADD, 72951, 0));
+        assert_eq!(l[0].pin_key, key);
     }
     #[test]
     fn rubbish_is_refused() {

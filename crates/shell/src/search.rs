@@ -168,12 +168,21 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
+/// Recompute search results after the app list changed, keeping file hits that arrived earlier.
+pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
+    let mut v = results(st, query);
+    if !v.is_empty() {
+        v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
+        sort(&mut v);
+    }
+    v
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
@@ -239,5 +248,15 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn refresh_drops_uninstalled_apps_and_keeps_files() {
+        let mut st = state();
+        let mut prev = results(&st, "notep");
+        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
+        st.apps.retain(|a| a.id != "notepad");
+        let after = refresh(&st, "notep", &prev);
+        assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));
+        assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
     }
 }

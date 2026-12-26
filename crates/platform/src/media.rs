@@ -66,6 +66,90 @@ pub enum Cmd {
     Seek(f64),
     /// Follow the next app that has something to play.
     Other,
+    Players,
+    Preview(u64, Button),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Button {
+    Previous,
+    Play,
+    Pause,
+    Next,
+}
+
+/// Window previews need only the transport state, even for players that are not current.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Player {
+    pub key: u64,
+    pub app: String,
+    pub playing: bool,
+    pub can_play_pause: bool,
+    pub can_prev: bool,
+    pub can_next: bool,
+}
+
+struct Transport {
+    key: u64,
+    app: String,
+    session: Session,
+    token: i64,
+}
+impl Transport {
+    fn new(key: u64, session: Session, tx: &Sender<Cmd>) -> Result<Self> {
+        let app = session.SourceAppUserModelId()?.to_string();
+        let tx = tx.clone();
+        let token = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = tx.send(Cmd::Players);
+            Ok(())
+        }))?;
+        Ok(Self { key, app, session, token })
+    }
+
+    fn state(&self) -> Result<Player> {
+        let info = self.session.GetPlaybackInfo()?;
+        let c = info.Controls()?;
+        let playing = info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        Ok(Player {
+            key: self.key,
+            app: self.app.clone(),
+            playing,
+            can_play_pause: c.IsPlayPauseToggleEnabled()? || if playing { c.IsPauseEnabled()? } else { c.IsPlayEnabled()? },
+            can_prev: c.IsPreviousEnabled()?,
+            can_next: c.IsNextEnabled()?,
+        })
+    }
+
+    fn press(&self, button: Button) -> Result<()> {
+        let s = &self.session;
+        let info = s.GetPlaybackInfo()?;
+        let c = info.Controls()?;
+        let playing = info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        match button {
+            Button::Previous if c.IsPreviousEnabled()? => {
+                s.TrySkipPreviousAsync()?;
+            }
+            Button::Next if c.IsNextEnabled()? => {
+                s.TrySkipNextAsync()?;
+            }
+            Button::Pause if playing && c.IsPauseEnabled()? => {
+                s.TryPauseAsync()?;
+            }
+            Button::Play if !playing && c.IsPlayEnabled()? => {
+                s.TryPlayAsync()?;
+            }
+            Button::Play | Button::Pause if playing == (button == Button::Pause) && c.IsPlayPauseToggleEnabled()? => {
+                s.TryTogglePlayPauseAsync()?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+impl Drop for Transport {
+    fn drop(&mut self) {
+        let _ = self.session.RemovePlaybackInfoChanged(self.token);
+    }
 }
 
 const TICKS: f64 = 1e7;
@@ -139,7 +223,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
-pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
+pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
@@ -159,8 +243,34 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
+        let mut transports = Vec::new();
+        let mut players = Vec::new();
+        let mut sequence = 0;
+        let mut all: Vec<Session> = vec![];
         loop {
-            let all: Vec<Session> = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+            if cmd == Cmd::Sessions {
+                all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+                // A stale preview click must never control a replacement session.
+                transports = all
+                    .iter()
+                    .filter_map(|s| {
+                        sequence += 1;
+                        Transport::new(sequence, s.clone(), &own).ok()
+                    })
+                    .collect();
+            }
+            if let Cmd::Preview(key, button) = cmd {
+                if let Some(p) = transports.iter().find(|p| p.key == key) {
+                    let _ = p.press(button);
+                }
+            }
+            if matches!(cmd, Cmd::Sessions | Cmd::Players) {
+                let next: Vec<_> = transports.iter().filter_map(|p| p.state().ok()).collect();
+                if players != next {
+                    players = next;
+                    post_players(players.clone());
+                }
+            }
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
             if cmd == Cmd::Other && all.len() > 1 {
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);

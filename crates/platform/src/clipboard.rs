@@ -83,8 +83,26 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
 }
 
 pub fn read(owner: isize) -> Option<Clip> {
+    read_changed(owner, &mut 0)
+}
+
+/// Several notifications may refer to the same clipboard contents. Check while
+/// open, before copying or decoding a potentially large bitmap. Zero is unknown.
+pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
     unsafe {
         let _open = Open::new(owner)?;
+        let sequence = GetClipboardSequenceNumber();
+        if sequence != 0 && sequence == *last {
+            return None;
+        }
+        let clip = read_open()?;
+        *last = GetClipboardSequenceNumber();
+        Some(clip)
+    }
+}
+
+fn read_open() -> Option<Clip> {
+    unsafe {
         let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
         for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")] {
             if has(RegisterClipboardFormatW(name)) {

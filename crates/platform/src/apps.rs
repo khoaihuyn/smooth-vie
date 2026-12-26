@@ -1,15 +1,19 @@
 //! Installed apps, their icons, and what is pinned to the Windows taskbar.
 use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
+use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
+use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::*;
+use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
+use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
@@ -172,16 +176,22 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
 }
 
 const STEAM: &str = "steam://rungameid/";
-/// Installed Steam games.
-pub fn steam() -> Vec<App> {
+fn steam_libs() -> Vec<PathBuf> {
     use smooth_core::feeds::vdf;
     let Some(root) = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") else { return vec![] };
     let mut libs = vec![PathBuf::from(&root)];
     if let Ok(t) = std::fs::read_to_string(PathBuf::from(&root).join("steamapps/libraryfolders.vdf")) {
         libs.extend(vdf(&t, "path").into_iter().map(|p| PathBuf::from(p.replace("\\\\", "\\"))));
     }
+    let mut seen = std::collections::HashSet::new();
+    libs.retain(|p| seen.insert(p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()));
+    libs
+}
+/// Installed Steam games.
+pub fn steam() -> Vec<App> {
+    use smooth_core::feeds::vdf;
     let mut out: Vec<App> = vec![];
-    for l in libs {
+    for l in steam_libs() {
         for f in std::fs::read_dir(l.join("steamapps")).into_iter().flatten().flatten() {
             let n = f.file_name().to_string_lossy().into_owned();
             if !(n.starts_with("appmanifest_") && n.ends_with(".acf")) {
@@ -306,17 +316,17 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
-/// What is pinned to the Windows taskbar, in its order: the id, and the program if the shortcut only starts one.
-pub fn taskbar_pins() -> Vec<(String, String)> {
+/// What is pinned to the Windows taskbar, in its order.
+pub fn taskbar_pins() -> Vec<Shortcut> {
     let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();
-    let mut out: Vec<(String, String)> = vec![];
+    let mut out: Vec<Shortcut> = vec![];
     let mut at = 0;
     // Records of: one byte, a length, an item id list. 0xFF ends them.
     while at + 5 <= blob.len() && blob[at] != 0xFF {
         let n = u32::from_le_bytes(blob[at + 1..at + 5].try_into().unwrap()) as usize;
         let Some(list) = blob.get(at + 5..at + 5 + n) else { break };
         if let Some(p) = pin(list) {
-            if !out.iter().any(|o| o.0 == p.0) {
+            if !out.iter().any(|o| o.id == p.id) {
                 out.push(p);
             }
         }
@@ -324,7 +334,7 @@ pub fn taskbar_pins() -> Vec<(String, String)> {
     }
     out
 }
-fn pin(list: &[u8]) -> Option<(String, String)> {
+fn pin(list: &[u8]) -> Option<Shortcut> {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     // Check the chain of lengths before letting the shell walk it.
     let mut at = 0;
@@ -345,12 +355,12 @@ fn pin(list: &[u8]) -> Option<(String, String)> {
         if id.is_empty() {
             id = target.clone();
         }
+        let file = i.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default();
         if id.is_empty() {
-            id = i.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take)?;
+            id = file.clone();
         }
-        // With arguments it can be anything that program does, such as a web page in a window of its own.
         let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
-        Some((id, if plain { target } else { String::new() }))
+        (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
     }
 }
 
@@ -399,6 +409,103 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
     }
 }
 
+enum Source {
+    Dir(HANDLE),
+    Reg(HKEY, HANDLE),
+}
+impl Source {
+    fn dir(path: &Path, subtree: bool) -> Option<Source> {
+        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
+        (!h.is_invalid()).then_some(Source::Dir(h))
+    }
+    fn reg(root: HKEY, path: &str) -> Option<Source> {
+        unsafe {
+            let mut key = HKEY::default();
+            RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_NOTIFY | KEY_READ, &mut key).ok().ok()?;
+            let Ok(event) = CreateEventW(None, false, false, None) else {
+                let _ = RegCloseKey(key);
+                return None;
+            };
+            let s = Source::Reg(key, event);
+            s.arm().then_some(s)
+        }
+    }
+    fn handle(&self) -> HANDLE {
+        match *self {
+            Source::Dir(h) | Source::Reg(_, h) => h,
+        }
+    }
+    fn arm(&self) -> bool {
+        unsafe {
+            match *self {
+                Source::Dir(h) => FindNextChangeNotification(h).is_ok(),
+                Source::Reg(key, event) => RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_NAME, Some(event), true).is_ok(),
+            }
+        }
+    }
+}
+impl Drop for Source {
+    fn drop(&mut self) {
+        unsafe {
+            match *self {
+                Source::Dir(h) => {
+                    let _ = FindCloseChangeNotification(h);
+                }
+                Source::Reg(key, event) => {
+                    // Cancel any pending notification on the key before closing its event handle.
+                    let _ = RegCloseKey(key);
+                    let _ = CloseHandle(event);
+                }
+            }
+        }
+    }
+}
+
+fn known_dir(id: &GUID) -> Option<PathBuf> {
+    unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
+}
+fn steam_dirs() -> Vec<PathBuf> {
+    steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
+}
+
+fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
+    while !sources.is_empty() {
+        let mut handles: Vec<HANDLE> = sources.iter().map(Source::handle).collect();
+        if let Some(s) = stop {
+            handles.push(s);
+        }
+        let r = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+        let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+        if i >= sources.len() {
+            break;
+        }
+        if !sources[i].arm() {
+            sources.remove(i);
+        }
+        post(());
+    }
+}
+
+/// Reports whenever apps are installed or removed; sleeps in between.
+pub fn watch(post: Post<()>) {
+    crate::util::thread("apps-watch", move || {
+        let mut sources = vec![];
+        for id in [&FOLDERID_StartMenu, &FOLDERID_CommonStartMenu] {
+            if let Some(dir) = known_dir(id) {
+                sources.extend(Source::dir(&dir, true));
+            }
+        }
+        for dir in steam_dirs() {
+            sources.extend(Source::dir(&dir, false));
+        }
+        const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES)].into_iter().chain(LISTS) {
+            sources.extend(Source::reg(root, path));
+        }
+        wait_loop(sources, None, post);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,5 +515,45 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn dir_watcher_hears_added_and_removed_shortcuts() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        use windows::Win32::System::Threading::SetEvent;
+        let dir = std::env::temp_dir().join(format!("smooth-apps-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stop = unsafe { CreateEventW(None, true, false, None) }.unwrap();
+        let stop_raw = stop.0 as isize;
+        let (tx, rx) = channel();
+        let (ready_tx, ready_rx) = channel();
+        let watch_dir = dir.clone();
+        let handle = std::thread::spawn(move || {
+            let src = Source::dir(&watch_dir, true).unwrap();
+            let _ = ready_tx.send(());
+            wait_loop(
+                vec![src],
+                Some(HANDLE(stop_raw as _)),
+                std::sync::Arc::new(move |()| {
+                    let _ = tx.send(());
+                }),
+            );
+        });
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let file = dir.join("demo.lnk");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "adding a shortcut notifies");
+        while rx.try_recv().is_ok() {}
+        std::fs::remove_file(&file).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "removing a shortcut notifies");
+        unsafe {
+            let _ = SetEvent(stop);
+        }
+        handle.join().unwrap();
+        unsafe {
+            let _ = CloseHandle(stop);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -299,6 +299,11 @@ impl App {
             return;
         }
         let Some(path) = self.st.stash.get(id).and_then(|i| i.face()).map(str::to_string) else { return };
+        let now = Instant::now();
+        if !self.shots.accept(id, now) {
+            return;
+        }
+        self.stop_flight();
         let b = Bitmap::new(p.w, p.h, p.bgra);
         self.st.icons.borrow_mut().insert(format!("{BIG}{path}"), Some(b.clone()));
         if self.st.toast.as_ref().is_some_and(|t| t.note.aumid.starts_with(SNIPPING)) {
@@ -308,9 +313,8 @@ impl App {
         if self.panel() == Some(&What::Shot) {
             self.close(false);
         }
-        self.shot_at = Some(Instant::now());
         let away = !self.motion.flight().is_zero();
-        let until = Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
+        let until = now + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
         self.st.shot = Some(Shot { id, until, away });
         self.flight = away.then(|| Flight { picture: b, at: self.pointer(), width: 230.0, fresh: true });
         self.dirty |= topic::PILL | topic::NOTES;
@@ -321,16 +325,28 @@ impl App {
         let m = util::monitor_at(f.at.0, f.at.1);
         let (st, motion) = (&self.st, self.motion);
         let time = self.screens.iter_mut().find(|s| s.m.id == m).and_then(|s| s.fly(st, motion, &f));
-        self.later(Tick::Land, time.map_or(0, |t| t.as_millis() as u64 - 30));
+        // Switch from the moving picture to the thumbnail in the same compositor update.
+        self.at(Tick::Land, Instant::now() + time.unwrap_or_default());
     }
     pub fn land(&mut self) {
         let Some(s) = self.st.shot.as_mut().filter(|s| s.away) else { return };
         s.away = false;
         self.dirty |= topic::PILL;
-        for s in &self.screens {
-            s.land(Island::Pill, self.motion);
+        for screen in &mut self.screens {
+            if screen.end_flight() {
+                screen.land(Island::Pill, self.motion);
+            }
         }
     }
+
+    fn stop_flight(&mut self) {
+        self.cancel(Tick::Land);
+        self.flight = None;
+        for screen in &mut self.screens {
+            screen.end_flight();
+        }
+    }
+
     /// Its time is up, unless somebody is busy with it.
     pub fn shot_expires(&mut self) {
         let now = Instant::now();
@@ -344,6 +360,7 @@ impl App {
     }
     pub fn drop_shot(&mut self) {
         if self.st.shot.take().is_some() {
+            self.stop_flight();
             if self.panel() == Some(&What::Shot) {
                 self.close(false);
             }
@@ -353,7 +370,7 @@ impl App {
     }
     /// Is this the Snipping Tool telling what the pill already shows?
     pub fn told_by_shot(&self, aumid: &str) -> bool {
-        aumid.starts_with(SNIPPING) && self.shot_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+        aumid.starts_with(SNIPPING) && self.shots.recent(Instant::now())
     }
     pub fn draw_on(&mut self, path: String) {
         self.expect();
@@ -410,6 +427,7 @@ impl App {
         // It is on the pointer now, and no longer in the pill.
         if let Some(s) = self.st.shot.as_mut().filter(|s| s.id == id) {
             s.away = true;
+            self.stop_flight();
             self.dirty |= topic::PILL;
         }
         self.taking = Some(Taking { id, look: Bitmap::new(pw, ph, bgra), size: (w, h), face, at: self.pointer(), when: Instant::now(), speed: 0.0, lean: 0.0 });
