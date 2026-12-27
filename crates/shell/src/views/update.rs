@@ -112,7 +112,7 @@ pub fn draw(ui: &mut Ui) {
     };
     if newer {
         last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
-        last(tr("Later"), Kind::Quiet, Act::Close);
+        last(tr("Not now"), Kind::Quiet, Act::Close);
     } else {
         last(tr("Close"), Kind::Normal, Act::Close);
     }

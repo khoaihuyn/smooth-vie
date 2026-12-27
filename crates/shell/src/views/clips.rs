@@ -35,12 +35,23 @@ pub fn draw(ui: &mut Ui) {
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
     top.cut_right(10.0);
+    // What is kept for good stays, so there has to be something else to clear.
+    if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
+        let b = top.cut_left(TOP);
+        top.cut_left(10.0);
+        // The shape of the field it stands next to.
+        ui.p.fill(b, 14.0, c.well);
+        ui.p.icon(g::DELETE, b, 16.0, c.dim);
+        let clear = tr("Clear everything");
+        // Without words on it, it says them when pointed at.
+        ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
+    }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
 
     let mut foot = a.cut_bottom(20.0);
     a.cut_bottom(12.0);
-    let n = plural(st.clips.len() as u64, "item", "items", ["rzecz", "rzeczy", "rzeczy"]);
+    let n = plural(st.clips.len() as u64, "item", "items");
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
     for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))] {
@@ -103,6 +114,7 @@ pub fn body(ui: &mut Ui) {
         return;
     }
     let pins = pins(st);
+    let mut chosen = None;
     for (n, id) in st.clips.iter().enumerate() {
         if pins > 0 && (n == 0 || n == pins) {
             ui.text(if n == 0 { tr("Kept") } else { tr("Recent") }, a.cut_top(HEAD).inset(6.0, 0.0), 12.0, 600, c.faint);
@@ -110,7 +122,26 @@ pub fn body(ui: &mut Ui) {
         let r = a.cut_top(ROW);
         if let Some(i) = st.stash.get(*id) {
             row(ui, i, r, n);
+            if n == st.selected {
+                chosen = Some((i, r));
+            }
         }
+    }
+    // After all rows, so that no row changes its place among the others when the pointer chooses another one.
+    if let Some((i, r)) = chosen {
+        actions(ui, i, r.inset(2.0, 1.5));
+    }
+}
+
+/// Room at the end of the chosen row for what can be done with it.
+const ACTIONS: f32 = 3.0 * 32.0 + 6.0;
+/// What can be done with the chosen row without going to the other side for it.
+fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
+    let mut r = q.inset(10.0, 0.0);
+    let pin = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
+    // From the right, in the order they have next to the big button.
+    for (glyph, label, act) in [(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))] {
+        ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), glyph, label, act).tip = Some(label.into());
     }
 }
 
@@ -137,7 +168,9 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
     r.cut_left(12.0);
     r.cut_right(5.0);
-    if i.pinned {
+    if n == st.selected {
+        r.cut_right(ACTIONS);
+    } else if i.pinned {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
     }
     ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, if matches!(i.kind, StashKind::Text(_)) { 400 } else { 600 }, c.text);
@@ -193,9 +226,9 @@ pub fn title(i: &StashItem) -> String {
 pub fn about(i: &StashItem) -> String {
     match &i.kind {
         StashKind::Image(_) => i.picture.map_or(String::new(), |p| format!("{} × {}", p.w, p.h)),
-        StashKind::Code { from, .. } => format!("{} {from}", tr("Code from")),
+        StashKind::Code { from, .. } => tr("Code from {}").replace("{}", from),
         StashKind::Text(t) => match t.chars().filter(|c| !c.is_whitespace()).count() {
-            n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters", ["znak", "znaki", "znaków"]),
+            n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters"),
             _ => String::new(),
         },
         StashKind::Files(f) => f.first().and_then(|f| f.rsplit_once(['\\', '/'])).map(|(dir, _)| base(dir).to_string()).unwrap_or_default(),

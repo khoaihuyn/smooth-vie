@@ -124,17 +124,22 @@ pub fn uninstall() -> Done {
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
-    let _ = claude_undo();
+    if claude_undo().is_ok() {
+        // Both were only there to give the status line back.
+        for f in [earlier_line(), before_us(&claude_settings())] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
-    if exe() == to {
-        crate::update::clean();
-    }
+    crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
         let _ = std::fs::remove_dir_all(util::data_dir());
+    } else if ours {
+        smooth_core::store::forget(&util::data_dir());
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
@@ -166,6 +171,10 @@ const FLAG: &str = "--claude-statusline";
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
+/// How the settings of Claude Code were before Smooth first changed them.
+fn before_us(settings: &Path) -> PathBuf {
+    settings.with_extension("json.before-smooth")
+}
 /// The status line the user had before, which keeps working.
 fn earlier_line() -> PathBuf {
     util::data_dir().join("claude-line.txt")
@@ -190,8 +199,15 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
+/// Connected, and to a copy of Smooth that is still there: whoever moves or deletes it can connect again.
 pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|c| c.contains(FLAG)))
+    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
+}
+/// Which copy of Smooth a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
+fn copy(line: &str) -> Option<&Path> {
+    let before = line.split_once(FLAG)?.0.trim();
+    let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
+    (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
 }
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
@@ -207,7 +223,7 @@ pub fn claude_setup() -> Result<(), String> {
             let _ = std::fs::remove_file(earlier_line());
         }
     }
-    let copy = p.with_extension("json.before-smooth");
+    let copy = before_us(&p);
     if p.exists() && !copy.exists() {
         std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
     }
@@ -220,7 +236,9 @@ pub fn claude_setup() -> Result<(), String> {
     m.insert("statusLine".into(), line.into());
     write_settings(m)
 }
-fn claude_undo() -> Result<(), String> {
+/// Give the user their own status line back, and forget what Claude Code told.
+pub fn claude_undo() -> Result<(), String> {
+    let _ = std::fs::remove_file(crate::jobs::claude_file());
     let mut m = read_settings()?;
     if !line_of(&m).is_some_and(|c| c.contains(FLAG)) {
         return Ok(());
@@ -275,4 +293,25 @@ pub fn claude_line() {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
     }
     println!("{out}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy;
+    use std::path::Path;
+
+    #[test]
+    fn knows_which_copy_a_status_line_runs() {
+        assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));
+        assert_eq!(copy("\"C:/My Apps/smooth.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/smooth.exe")));
+        for own in [
+            "bash -c 'C:/Apps/smooth.exe --claude-statusline | head -1'",
+            "& \"C:/Apps/smooth.exe\" --claude-statusline",
+            "C:/wrap.exe C:/Apps/smooth.exe --claude-statusline",
+            "~/smooth.exe --claude-statusline",
+            "ccusage statusline",
+        ] {
+            assert_eq!(copy(own), None, "{own}");
+        }
+    }
 }

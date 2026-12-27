@@ -4,14 +4,16 @@ pub fn fold(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
         'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' | 'ạ' | 'ả' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' => 'a',
         'ć' | 'ç' | 'č' => 'c',
-        'đ' => 'd',
+        'ď' | 'đ' => 'd',
         'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' | 'ẹ' | 'ẻ' | 'ẽ' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' => 'e',
         'í' | 'ì' | 'î' | 'ï' | 'ỉ' | 'ĩ' | 'ị' => 'i',
-        'ł' => 'l',
+        'ł' | 'ľ' | 'ĺ' => 'l',
         'ń' | 'ñ' | 'ň' => 'n',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ơ' | 'ọ' | 'ỏ' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' => 'o',
-        'ś' | 'š' | 'ß' => 's',
-        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ư' | 'ụ' | 'ủ' | 'ũ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' | 'ơ' | 'ọ' | 'ỏ' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ř' | 'ŕ' => 'r',
+        'ś' | 'š' | 'ß' | 'ș' | 'ş' => 's',
+        'ť' | 'ț' | 'ţ' => 't',
+        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' | 'ư' | 'ụ' | 'ủ' | 'ũ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
         'ý' | 'ÿ' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
         c => c,
@@ -108,13 +110,14 @@ pub fn as_url(q: &str) -> Option<String> {
     if q.contains(char::is_whitespace) {
         return None;
     }
-    if q.starts_with("https://") || q.starts_with("http://") {
+    if ["https://", "http://"].iter().any(|s| q.get(..s.len()).is_some_and(|b| b.eq_ignore_ascii_case(s))) {
         return (q.len() > 10).then(|| q.to_string());
     }
-    let host = q.split('/').next()?;
-    let tld = host.rsplit('.').next()?;
+    let host = q.split(['/', '?', '#']).next()?;
+    let (host, port) = host.split_once(':').unwrap_or((host, "443"));
+    let tld = host.rsplit('.').next()?.to_ascii_lowercase();
     let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
-    (host.contains('.') && !host.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
+    (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
 #[cfg(test)]
@@ -138,10 +141,26 @@ mod tests {
         assert!(score("steam", "Steam") > score("steam", "Steam Support Center"));
     }
     #[test]
+    fn accents_need_not_be_typed() {
+        for (typed, name) in
+            [("priklad", "Příklad"), ("tazky", "Ťažký"), ("dabel", "Ďábel"), ("lubica", "Ľubica"), ("erzsebet furdo", "Erzsébet Fürdő"), ("stiri tari", "Știri Țări"), ("dorde", "Đorđe")]
+        {
+            assert!(score(typed, name).is_some(), "{typed}");
+            assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+    }
+    #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
         assert_eq!(as_url("notes.txt"), None);
         assert_eq!(as_url("hello world.com"), None);
+        for q in ["GITHUB.COM", "example.com:8443/x", "example.com?q=a.b", "example.com#top"] {
+            assert_eq!(as_url(q), Some(format!("https://{q}")));
+        }
+        assert_eq!(as_url("HTTPS://Example.com").as_deref(), Some("HTTPS://Example.com"));
+        for q in ["ola@example.com", "example.com:x", "example.com:", "example.com:99999", "notes.txt?a.com", ".com:80", "https://"] {
+            assert_eq!(as_url(q), None, "{q}");
+        }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
     }

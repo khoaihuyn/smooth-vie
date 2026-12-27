@@ -1,17 +1,52 @@
 //! The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
 
-pub fn eval(src: &str) -> Option<f64> {
-    let s = src.trim().trim_end_matches('=').replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+/// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
+pub fn eval(src: &str, comma: bool) -> Option<f64> {
+    let s = src.trim().trim_end_matches('=');
+    let s = if comma { s.to_string() } else { ungroup(s) };
+    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
+    let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation.
-    if s.parse::<f64>().is_ok() {
+    if whole.parse::<f64>().is_ok() || !spaced(&s) {
         return None;
     }
-    let mut p = P { c: s.chars().filter(|c| !c.is_whitespace()).collect(), i: 0, depth: 0 };
+    let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
     (p.i == p.c.len() && v.is_finite()).then_some(v)
+}
+
+/// `5,000` → `5000`. What is not grouped in thousands stays as it is: `1,5`, `0,500`.
+fn ungroup(s: &str) -> String {
+    let number = |c: char| c.is_ascii_digit() || matches!(c, ',' | '.');
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find(number) {
+        let (before, from) = rest.split_at(at);
+        let (n, after) = from.split_at(from.find(|c| !number(c)).unwrap_or(from.len()));
+        let whole = n.split('.').next().unwrap_or("");
+        let groups: Vec<&str> = whole.split(',').collect();
+        let grouped = match groups[..] {
+            [first, ref more @ ..] => !more.is_empty() && (1..=3).contains(&first.len()) && !first.starts_with('0') && more.iter().all(|g| g.len() == 3),
+            _ => false,
+        };
+        out += before;
+        out += &if grouped { whole.replace(',', "") + &n[whole.len()..] } else { n.to_string() };
+        rest = after;
+    }
+    out + rest
+}
+
+/// Between two digits a space can only part thousands: `10 000`, but not `2 3`.
+fn spaced(s: &str) -> bool {
+    let other = |c: char| !c.is_ascii_digit() && c != '.';
+    let words: Vec<&str> = s.split_whitespace().collect();
+    words.windows(2).all(|w| {
+        let (a, b) = (w[0].rsplit(other).next().unwrap_or(""), w[1].split(other).next().unwrap_or(""));
+        a.is_empty() || b.is_empty() || a.len() <= 3 && !a.contains('.') && b.split('.').next().is_some_and(|b| b.len() == 3)
+    })
 }
 
 pub fn show(v: f64) -> String {
@@ -141,7 +176,7 @@ mod tests {
     use super::*;
     #[test]
     fn works() {
-        let ok = |s: &str, v: &str| assert_eq!(eval(s).map(show).as_deref(), Some(v), "{s}");
+        let ok = |s: &str, v: &str| assert_eq!(eval(s, false).map(show).as_deref(), Some(v), "{s}");
         ok("2*(3+4)", "14");
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
@@ -151,12 +186,36 @@ mod tests {
         ok("sqrt(2)*10", "14.1421356237");
         ok("2(3)", "6");
         for bad in ["42", "disc", "3+", "1/0", "c++", "2026-", "x64"] {
-            assert_eq!(eval(bad), None, "{bad}");
+            assert_eq!(eval(bad, false), None, "{bad}");
         }
-        assert_eq!(eval(&"(".repeat(100_000)), None);
-        assert_eq!(eval(&"2^".repeat(100_000)), None);
+        assert_eq!(eval(&"(".repeat(100_000), false), None);
+        assert_eq!(eval(&"2^".repeat(100_000), false), None);
         ok("2^3^2", "512");
         ok("1-0.9-0.1", "0");
         ok("-sin(pi)", "0");
+        ok("10 000 * 2", "20000");
+        ok("1 000 000.5+1", "1000001.5");
+        ok(" 2 * ( 3 + 4 ) ", "14");
+        for bad in ["7 11", "2026 12", "10 000", "2 3*4", "4*2 3", "1.5 000+1", "1000 000+1"] {
+            assert_eq!(eval(bad, false), None, "{bad}");
+        }
+    }
+    #[test]
+    fn commas() {
+        for (s, point, comma) in [
+            ("5,000+500", "5500", "505"),
+            ("1,234.56*2", "2469.12", ""),
+            ("1,000,000+1", "1000001", ""),
+            ("1,00,000+1", "", ""),
+            ("(2,000+1)*1,000", "2001000", "3"),
+            ("1,5 * 2", "3", "3"),
+            ("0,500*2", "1", "1"),
+            ("1,5000*2", "3", "3"),
+            ("1.234,500*2", "", ""),
+            (",500*2", "1", "1"),
+        ] {
+            assert_eq!(eval(s, false).map(show).unwrap_or_default(), point, "{s}");
+            assert_eq!(eval(s, true).map(show).unwrap_or_default(), comma, "{s} where decimals have a comma");
+        }
     }
 }

@@ -38,7 +38,10 @@ fn old(exe: &Path) -> PathBuf {
 }
 /// Once nobody needs them any more.
 pub fn clean() {
-    for f in [new(&exe()), old(&exe())] {
+    clean_beside(&exe());
+}
+pub fn clean_beside(exe: &Path) {
+    for f in [new(exe), old(exe)] {
         let _ = std::fs::remove_file(f);
     }
 }

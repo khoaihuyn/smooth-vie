@@ -25,6 +25,7 @@ python film/src/proxy.py a.mp4 1280 6 b16 b28 film/audio/master.wav
 - `src/film.py`: the shots, from the first to the last. Times are beats of the music, 129 to the minute.
 - `src/stage.py`: the camera, the glass, the words, light and exposure. Movement uses the springs of `crates/motion`.
 - `src/silk.glsl`: the wallpapers.
+- `src/card.py`: the invitation to Discord in the readme. The sign of Discord is from [Simple Icons](https://simpleicons.org).
 - `src/sound.py`: clicks, pops and air, all made from noise and sines. `src/music.py` edits the music.
 - `win/w.html`: the made-up windows.
 

@@ -96,6 +96,17 @@ impl Animated {
     pub fn value(&self, now: Instant) -> f32 {
         self.at(now).0
     }
+    /// How long until it is within `eps` of its target and stays there.
+    pub fn left(&self, now: Instant, eps: f32) -> Duration {
+        if self.settled(now) {
+            return Duration::ZERO;
+        }
+        let gone = now.saturating_duration_since(self.start).as_secs_f32();
+        const STEP: f32 = 0.004;
+        let steps = ((self.spring.settle(0.0005) - gone) / STEP).max(0.0) as u32;
+        let far = |i: &u32| (self.spring.sample(self.from, self.velocity, self.target, gone + *i as f32 * STEP).0 - self.target).abs() > eps;
+        (0..=steps).rev().find(far).map_or(Duration::ZERO, |i| Duration::from_secs_f32((i + 1) as f32 * STEP))
+    }
     pub fn settled(&self, now: Instant) -> bool {
         self.instant || now.saturating_duration_since(self.start).as_secs_f32() > self.spring.settle(0.0005)
     }
@@ -240,6 +251,22 @@ mod tests {
         assert!((s.sample(0.0, 0.0, 1.0, 3.0).0 - 1.0).abs() < 1e-4);
     }
 
+    #[test]
+    fn it_is_there_when_it_says_so() {
+        let t0 = Instant::now();
+        for z in [0.5, 0.78, 1.0, 1.6] {
+            let mut a = Animated::new(0.0);
+            assert_eq!(a.left(t0, 1.0), Duration::ZERO);
+            a.go(t0, 300.0, Some(Spring::new(21.0, z)));
+            let there = a.left(t0, 1.0);
+            assert!((a.value(t0 + there - Duration::from_millis(4)) - 300.0).abs() > 1.0, "{z}: not sooner");
+            for ms in (0..1000).step_by(5) {
+                assert!((a.value(t0 + there + Duration::from_millis(ms)) - 300.0).abs() <= 1.0, "{z}: and it stays");
+            }
+            let later = a.left(t0 + there / 2, 1.0);
+            assert!(later.abs_diff(there / 2) <= Duration::from_millis(5), "{z}: {later:?} of {there:?}");
+        }
+    }
     #[test]
     fn velocity_is_the_derivative() {
         for z in [0.5, 0.8, 1.0, 1.6] {

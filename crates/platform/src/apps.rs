@@ -12,6 +12,7 @@ use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
@@ -219,6 +220,15 @@ fn item(id: &str) -> Result<IShellItem> {
     }
 }
 
+/// The program behind a shortcut, and the arguments it is started with.
+fn behind(id: &str) -> (String, String) {
+    let Some(i) = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { return Default::default() };
+    // Windows fills in `%windir%` and the like for a shortcut, but not for a program.
+    let mut args = vec![0u16; 32_768];
+    unsafe { ExpandEnvironmentStringsW(&HSTRING::from(prop(&i, &PKEY_Link_Arguments)), Some(&mut args)) };
+    (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
+}
+
 /// The icon of an app id or of any file. `px` is the wanted size in pixels.
 pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
@@ -235,6 +245,10 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         let _ = DeleteObject(b.into());
         p.map(image::trim)
     }
+}
+/// Is there an icon in this program? Some only give one to their windows.
+pub fn has_icon(exe: &str) -> bool {
+    unsafe { ExtractIconExW(&HSTRING::from(exe), -1, None, None, 0) > 0 }
 }
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
@@ -264,6 +278,40 @@ pub fn preview(path: &str, px: i32) -> Option<Pixels> {
         p
     }
 }
+/// Open a file the way "Open with" does, in the program whose name has `part` in it. Newer versions of the Snipping
+/// Tool take files in no other way.
+fn open_with(path: &str, part: &str) -> bool {
+    let (path, part) = (path.to_string(), part.to_string());
+    // The handlers refuse to work on a thread that shares its objects with others.
+    let own = std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let done = invoke(&path, &part).is_ok();
+        if done {
+            // Leaving at once would take the request along.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        CoUninitialize();
+        done
+    });
+    own.join().unwrap_or(false)
+}
+fn invoke(path: &str, part: &str) -> Result<()> {
+    unsafe {
+        let ext = path.rfind('.').map(|i| &path[i..]).unwrap_or_default();
+        let all: IEnumAssocHandlers = SHAssocEnumHandlers(&HSTRING::from(ext), ASSOC_FILTER_NONE)?;
+        loop {
+            let (mut one, mut n) = ([None], 0);
+            if all.Next(&mut one, Some(&mut n)).is_err() || n == 0 {
+                return Err(E_FAIL.into());
+            }
+            let Some(h) = one[0].take() else { continue };
+            if h.GetName().map(take).is_ok_and(|name| name.to_lowercase().contains(part)) {
+                let data: IDataObject = item(path)?.BindToHandler(None, &BHID_DataObject)?;
+                return h.Invoke(&data);
+            }
+        }
+    }
+}
 /// Open a picture where it can be drawn on: in the Snipping Tool, or in whatever edits pictures here.
 pub fn draw_on(path: &str) -> bool {
     unsafe {
@@ -272,7 +320,8 @@ pub fn draw_on(path: &str) -> bool {
             let one: IShellItemArray = SHCreateShellItemArrayFromShellItem(&item(path)?)?;
             m.ActivateForFile(w!("Microsoft.ScreenSketch_8wekyb3d8bbwe!App"), &one, w!("open"))
         };
-        snip().is_ok() || crate::util::edit(path)
+        // `ActivateForFile` comes second: with some versions it reports success and nothing opens.
+        open_with(path, "screensketch") || snip().is_ok() || crate::util::edit(path)
     }
 }
 /// What a program that sends notifications calls itself; empty if nobody knows.
@@ -307,9 +356,9 @@ pub fn launch(id: &str, admin: bool) -> bool {
     let direct = id.contains(":\\");
     if admin && !direct {
         // Only a real program can be started as administrator.
-        let target = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
+        let (target, args) = behind(id);
         if !target.is_empty() {
-            return crate::util::run(&target, "", true);
+            return crate::util::run(&target, &args, true);
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
@@ -517,6 +566,11 @@ mod tests {
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
     }
     #[test]
+    fn programs_with_and_without_an_icon() {
+        assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
+        assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
+    }
+    #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {
         use std::sync::mpsc::channel;
         use std::time::Duration;
@@ -555,5 +609,16 @@ mod tests {
             let _ = CloseHandle(stop);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_shortcut_keeps_its_arguments() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let windows = std::env::var("SystemRoot").unwrap();
+        let at = std::env::temp_dir().join(format!("smooth-arguments-{}.lnk", std::process::id()));
+        write_link(&at, &format!(r"{windows}\System32\cmd.exe"), r#"/k dir "%SystemRoot%\Fonts""#, "").unwrap();
+        let (target, args) = behind(&at.to_string_lossy());
+        let _ = std::fs::remove_file(&at);
+        assert_eq!(target.to_lowercase(), format!(r"{windows}\System32\cmd.exe").to_lowercase());
+        assert_eq!(args, format!(r#"/k dir "{windows}\Fonts""#));
     }
 }

@@ -51,6 +51,7 @@ struct Node {
 
 #[derive(Default)]
 struct Snap {
+    origin: (i32, i32),
     nodes: Vec<Node>,
     focus: usize,
 }
@@ -103,7 +104,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 /// Copy what is shown now.
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
-        let mut out = Snap::default();
+        let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
@@ -207,11 +208,8 @@ fn nothing<T>() -> Result<T> {
     Err(Error::empty())
 }
 fn on_screen(win: isize, r: Rect) -> UiaRect {
-    let mut w = RECT::default();
-    unsafe {
-        let _ = GetWindowRect(hwnd(win), &mut w);
-    }
-    UiaRect { left: (w.left as f32 + r.x) as f64, top: (w.top as f32 + r.y) as f64, width: r.w as f64, height: r.h as f64 }
+    let (ox, oy) = snap(win).origin;
+    UiaRect { left: (ox as f32 + r.x) as f64, top: (oy as f32 + r.y) as f64, width: r.w as f64, height: r.h as f64 }
 }
 fn ask(win: isize, id: usize, a: Ask) {
     win::push(Ev::Ask(win, id, a));

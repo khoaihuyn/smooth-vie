@@ -2,6 +2,7 @@
 use crate::Post;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
@@ -43,7 +44,9 @@ const BETTER: GUID = GUID::from_u128(0x3af9b8d9_7c97_431d_ad78_34a8bfea439f);
 const BEST: GUID = GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238);
 
 fn powrprof(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
-    unsafe { GetProcAddress(LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?, name) }
+    static DLL: OnceLock<Option<isize>> = OnceLock::new();
+    let h = (*DLL.get_or_init(|| unsafe { LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().map(|h| h.0 as isize) }))?;
+    unsafe { GetProcAddress(HMODULE(h as _), name) }
 }
 /// The slider in Windows' power settings. `None` when the current plan has no modes.
 pub fn mode() -> Option<Mode> {
@@ -57,16 +60,15 @@ pub fn mode() -> Option<Mode> {
         })
     }
 }
-pub fn set_mode(m: Mode) -> bool {
+fn set_mode(m: Mode) {
     unsafe {
-        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return false };
-        // The id is passed by value; on 64-bit Windows that means a pointer to a copy.
-        let f: unsafe extern "system" fn(GUID) -> u32 = std::mem::transmute(f);
-        f(match m {
+        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return };
+        let f: unsafe extern "system" fn(*const GUID) -> u32 = std::mem::transmute(f);
+        f(&match m {
             Mode::Efficiency => EFFICIENCY,
             Mode::Balanced => GUID::zeroed(),
             Mode::Performance => BEST,
-        }) == 0
+        });
     }
 }
 
@@ -100,8 +102,39 @@ pub fn plans() -> Vec<Plan> {
         out
     }
 }
-pub fn set_plan(id: u128) -> bool {
-    unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))).is_ok() }
+fn set_plan(id: u128) {
+    let _ = unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))) };
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Pick {
+    Refresh,
+    Mode(Mode),
+    Plan(u128),
+}
+/// Sets and tells the mode and the plans away from the interface: Windows takes a third of a second to say which mode is on.
+pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
+    let (tx, rx) = channel::<Pick>();
+    crate::util::thread("schemes", move || {
+        let mut next = rx.recv().ok();
+        while let Some(first) = next {
+            for p in std::iter::once(first).chain(rx.try_iter()) {
+                match p {
+                    Pick::Refresh => {}
+                    Pick::Mode(m) => set_mode(m),
+                    Pick::Plan(id) => set_plan(id),
+                }
+            }
+            let now = (mode(), plans());
+            // What was picked meanwhile makes this answer an old one.
+            next = rx.try_recv().ok();
+            if next.is_none() {
+                post(now);
+                next = rx.recv().ok();
+            }
+        }
+    });
+    tx
 }
 
 /// One screen whose brightness can be changed, 0–1.
@@ -118,17 +151,42 @@ pub enum Cmd {
 
 const QUERY: u32 = 0x23_0498;
 const SET: u32 = 0x23_049C;
+fn ac_plugged() -> Option<bool> {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s).ok()? };
+    match s.ACLineStatus {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+fn panel_level(b: [u8; 3], plugged: Option<bool>) -> f32 {
+    let raw = match b[0] {
+        1 => b[1],
+        2 => b[2],
+        _ => {
+            if plugged == Some(false) {
+                b[2]
+            } else {
+                b[1]
+            }
+        }
+    };
+    raw.min(100) as f32 / 100.0
+}
 /// The laptop's own panel.
 fn panel(set: Option<f32>) -> Option<f32> {
     unsafe {
         let h = CreateFileW(w!(r"\\.\LCD"), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
         let mut n = 0u32;
         let r = if let Some(v) = set {
-            let b = [3u8, (v * 100.0).round() as u8, (v * 100.0).round() as u8];
+            let v = v.clamp(0.0, 1.0);
+            let p = (v * 100.0).round() as u8;
+            let b = [3u8, p, p];
             DeviceIoControl(h, SET, Some(b.as_ptr() as _), 3, None, 0, Some(&mut n), None).ok().map(|_| v)
         } else {
             let mut b = [0u8; 3];
-            DeviceIoControl(h, QUERY, None, 0, Some(b.as_mut_ptr() as _), 3, Some(&mut n), None).ok().filter(|_| n == 3).map(|_| if b[0] == 1 { b[1] } else { b[2] } as f32 / 100.0)
+            DeviceIoControl(h, QUERY, None, 0, Some(b.as_mut_ptr() as _), 3, Some(&mut n), None).ok().filter(|_| n == 3).map(|_| panel_level(b, ac_plugged()))
         };
         let _ = CloseHandle(h);
         r
@@ -358,6 +416,14 @@ mod tests {
         for n in 0..=100 {
             assert_eq!(white_of(level_of(1000 + 50 * n)), 1000 + 50 * n);
         }
+    }
+    #[test]
+    fn panel_brightness_follows_policy_and_power_source() {
+        assert_eq!((panel_level([1, 30, 70], Some(true)), panel_level([1, 30, 70], Some(false)), panel_level([1, 30, 70], None)), (0.3, 0.3, 0.3));
+        assert_eq!((panel_level([2, 30, 70], Some(true)), panel_level([2, 30, 70], Some(false)), panel_level([2, 30, 70], None)), (0.7, 0.7, 0.7));
+        assert_eq!((panel_level([3, 30, 70], Some(true)), panel_level([3, 30, 70], Some(false)), panel_level([3, 30, 70], None)), (0.3, 0.7, 0.3));
+        assert_eq!((panel_level([1, 150, 20], Some(false)), panel_level([2, 20, 255], Some(true))), (1.0, 1.0));
+        assert_eq!((panel_level([3, 200, 120], Some(true)), panel_level([3, 200, 120], Some(false)), panel_level([3, 200, 120], None)), (1.0, 1.0, 1.0));
     }
     #[test]
     fn structures_have_the_size_windows_expects() {

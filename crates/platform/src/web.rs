@@ -39,6 +39,10 @@ fn status(code: u32) -> HRESULT {
 pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
+        // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
+        if wide.is_empty() {
+            return Err(E_INVALIDARG.into());
+        }
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
         WinHttpCrackUrl(&wide, 0, &mut u)?;
         // Nothing the shell fetches has a reason to travel unencrypted.
@@ -46,7 +50,9 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
-        let path = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszUrlPath.0, wide.as_ptr_range().end.offset_from(u.lpszUrlPath.0) as usize));
+        // SAFETY: the host pointer lies inside wide, which outlives this block.
+        let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
+        let path = HSTRING::from_wide(&request_path(&wide[after..]));
         let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
@@ -72,5 +78,46 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             so_far(out.len());
         }
         Ok(out)
+    }
+}
+
+/// What follows the host in a URL, as the path of a request: `:port` is dropped, a missing path
+/// becomes `/` (also before a query), and the `#fragment` is never sent.
+fn request_path(rest: &[u16]) -> Vec<u16> {
+    let rest = rest.strip_prefix(&[b':' as u16]).map_or(rest, |r| {
+        let n = r.iter().take_while(|c| (b'0' as u16..=b'9' as u16).contains(c)).count();
+        &r[n..]
+    });
+    let rest = &rest[..rest.iter().position(|c| *c == b'#' as u16).unwrap_or(rest.len())];
+    let mut out = vec![];
+    if rest.first() != Some(&(b'/' as u16)) {
+        out.push(b'/' as u16);
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn path(s: &str) -> String {
+        String::from_utf16(&request_path(&s.encode_utf16().collect::<Vec<_>>())).unwrap()
+    }
+    #[test]
+    fn a_missing_path_is_the_root() {
+        assert_eq!(path(""), "/");
+        assert_eq!(path("?ics=1"), "/?ics=1");
+        assert_eq!(path(":8443"), "/");
+        assert_eq!(path(":8443?x=1#f"), "/?x=1");
+    }
+    #[test]
+    fn paths_stay_and_fragments_go() {
+        assert_eq!(path("/a/b?x=1#frag"), "/a/b?x=1");
+        assert_eq!(path(":443/cal.ics#top"), "/cal.ics");
+    }
+    #[test]
+    fn only_https_is_fetched() {
+        assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
+        assert!(fetch("", 10, |_| {}).is_err());
     }
 }
