@@ -3,6 +3,7 @@
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::OnceLock;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -207,9 +208,10 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
+                    let hidden = std::mem::take(&mut self.hidden);
                     if active && !self.used && (on.win || on.win_only || self.kept) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
-                        out.mask = true;
+                        out.mask = !hidden;
                         if !self.kept && !self.with {
                             out.key = Some(Key::Win);
                         }
@@ -285,7 +287,7 @@ impl Machine {
                 if let Some(k) = k {
                     self.kept = true;
                     // At once: under load the release of Win may get to Windows without us.
-                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                    return Verdict { swallow: true, mask: down && !was && !self.hidden, key: (down && !was).then_some(k) };
                 }
             }
             if down {
@@ -324,6 +326,23 @@ fn mask_key() -> bool {
     unsafe { SendInput(&[press(NOTHING, false), press(NOTHING, true)], size_of::<INPUT>() as i32) == 2 }
 }
 
+/// Whether UIPI will silently drop our `SendInput` against the foreground window (an elevated game
+/// or admin app while Smooth runs at medium integrity). Under UIPI `SendInput` still returns `2`,
+/// so `!mask_key()` alone misses it and Windows opens its own Start menu on top of ours.
+fn foreground_elevated() -> bool {
+    static OWN: OnceLock<bool> = OnceLock::new();
+    let own = *OWN.get_or_init(|| crate::wins::elevated(unsafe { GetCurrentProcessId() }));
+    if own {
+        return false;
+    }
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return false;
+    }
+    let pid = crate::wins::pid(fg);
+    pid != 0 && pid != unsafe { GetCurrentProcessId() } && crate::wins::elevated(pid)
+}
+
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
@@ -354,7 +373,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
-                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
+                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && (foreground_elevated() || !mask_key()),
                 };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
