@@ -553,3 +553,5 @@ km/h = км/ч
 Auto = Авто
 Fans = Вентиляторы
 No fan sensor = Нет датчика вентилятора
+Keyboard layout = Раскладка клавиатуры
+More keyboard settings = Другие настройки клавиатуры

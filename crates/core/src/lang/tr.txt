@@ -556,3 +556,5 @@ km/h = km/h
 Auto = Otomatik
 Fans = Fanlar
 No fan sensor = Fan sensörü yok
+Keyboard layout = Klavye düzeni
+More keyboard settings = Diğer klavye ayarları

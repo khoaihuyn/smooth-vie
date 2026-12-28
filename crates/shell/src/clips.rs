@@ -140,7 +140,8 @@ impl App {
     pub fn list_clips(&mut self) {
         let st = &mut self.st;
         let on = st.clips.get(st.selected).copied();
-        st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+        let q = st.draft_shown(Field::Clips);
+        st.clips = st.stash.find(&q, st.sort);
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;

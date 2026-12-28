@@ -553,3 +553,5 @@ km/h = km/h
 Auto = Auto
 Fans = Ventole
 No fan sensor = Nessun sensore ventola
+Keyboard layout = Layout tastiera
+More keyboard settings = Altre impostazioni tastiera

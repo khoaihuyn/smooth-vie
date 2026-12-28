@@ -204,6 +204,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "keyboard" => What::Keyboard,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -611,6 +612,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
+    st.keyboards = vec![
+        os::input_lang::Layout { hkl: 0x0409_0409, code: "ENG".into(), language: "English (United States)".into(), layout: "US".into() },
+        os::input_lang::Layout { hkl: 0x0409_042A, code: "VIE".into(), language: "Vietnamese".into(), layout: "Vietnamese Telex".into() },
+    ];
+    st.keyboard = 0x0409_042A;
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
     st.stats = os::stats::Stats {

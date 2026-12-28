@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, input_lang, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -56,7 +56,8 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Start | What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let anchored = matches!(w, What::Start | What::Keyboard | What::Widget(smooth_core::config::Island::Apps));
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || anchored).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -341,6 +342,16 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
             Act::RefreshTray => tray::refresh(true),
+            Act::Keyboard(hkl) => {
+                let target = self.before;
+                let ours = self.screen(at.monitor).map(|s| s.input).unwrap_or(0);
+                input_lang::switch_local(ours, hkl);
+                self.close(true);
+                input_lang::switch_window(target, hkl);
+                self.st.keyboard = hkl;
+                self.dirty |= topic::KEYBOARD;
+                self.after(Tick::Keyboard, 150);
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);

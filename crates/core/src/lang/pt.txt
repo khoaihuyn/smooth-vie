@@ -557,3 +557,5 @@ km/h = km/h
 Auto = Auto
 Fans = Ventoinhas
 No fan sensor = Sem sensor de ventoinha
+Keyboard layout = Layout do teclado
+More keyboard settings = Mais configurações do teclado

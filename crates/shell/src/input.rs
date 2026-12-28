@@ -734,6 +734,7 @@ impl App {
             win::Ime::Preedit(s, cursor) => {
                 self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
                 self.dirty |= topic::EDIT;
+                self.edited(f);
             }
             win::Ime::Commit(s) => {
                 let changed = !s.is_empty();
@@ -747,6 +748,7 @@ impl App {
                 if let Some(t) = self.st.drafts.get_mut(&f) {
                     if t.preedit.take().is_some() {
                         self.dirty |= topic::EDIT;
+                        self.edited(f);
                     }
                 }
             }
@@ -772,7 +774,8 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                let q = self.st.draft_shown(f);
+                (self.st.results, self.st.selected) = (crate::search::results(&self.st, &q), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -796,12 +799,12 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Start) && !self.st.draft_shown(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft_shown(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1148,7 +1151,7 @@ impl App {
         self.switch_all.clear();
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
-        let filter = !self.st.draft(Field::Filter).is_empty();
+        let filter = !self.st.draft_shown(Field::Filter).is_empty();
         match k {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
@@ -1203,7 +1206,7 @@ impl App {
         }
     }
     fn filter_switcher(&mut self) {
-        let q = self.st.draft(Field::Filter).trim().to_string();
+        let q = self.st.draft_shown(Field::Filter).trim().to_string();
         let st = &self.st;
         let fits = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };

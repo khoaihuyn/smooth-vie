@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, input_lang, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -84,6 +84,7 @@ pub enum Tick {
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
     TrayRefresh,
+    Keyboard,
 }
 
 struct TrayMenu {
@@ -262,6 +263,8 @@ impl App {
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
+        st.keyboards = input_lang::list();
+        st.keyboard = input_lang::active(0);
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
@@ -510,6 +513,12 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        let kb = self.st.keyboards.len() > 1 && (bar || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Keyboard));
+        if kb && !self.waiting(Tick::Keyboard) {
+            self.after(Tick::Keyboard, 400);
+        } else if !kb {
+            self.cancel(Tick::Keyboard);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -634,13 +643,13 @@ impl App {
                 }
             }
             Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
+                let q = self.st.draft_shown(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q);
                 }
             }
             Tick::Towns => {
-                let q = self.st.draft(Field::Town).trim().to_string();
+                let q = self.st.draft_shown(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
                     jobs::towns(&self.link, &q);
                 }
@@ -716,6 +725,7 @@ impl App {
             }
             Tick::TrayMenu => self.tray_foreground(true),
             Tick::TrayRefresh => tray::refresh(false),
+            Tick::Keyboard => self.sync_keyboard(false),
         }
     }
 
@@ -751,7 +761,10 @@ impl App {
                     }
                 }
             }
-            Ev::Shell(code, h) => self.shell(code, h),
+            Ev::Shell(code, h) => {
+                self.shell(code, h);
+                self.sync_keyboard(false);
+            }
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
@@ -770,7 +783,9 @@ impl App {
                     self.wallpaper();
                 }
                 self.after(Tick::Display, 400);
+                self.sync_keyboard(true);
             }
+            Ev::InputLang => self.sync_keyboard(true),
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
@@ -1094,7 +1109,7 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
+                if st.draft_shown(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
@@ -1380,7 +1395,7 @@ impl App {
         if self.panel() != Some(&What::Start) {
             return;
         }
-        let q = self.st.draft(Field::Search).to_string();
+        let q = self.st.draft_shown(Field::Search);
         if q.trim().is_empty() {
             return;
         }
@@ -1638,13 +1653,13 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Keyboard | What::Quick(_) => Island::Status,
             What::Start | What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if what != What::Start && (!self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none()) {
+            if !matches!(what, What::Start | What::Keyboard) && (!self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none()) {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1718,6 +1733,7 @@ impl App {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
+            What::Keyboard => self.sync_keyboard(true),
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1752,6 +1768,22 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
+        }
+    }
+    fn sync_keyboard(&mut self, full: bool) {
+        if full {
+            let list = input_lang::list();
+            if list != self.st.keyboards {
+                self.st.keyboards = list;
+                self.dirty |= topic::KEYBOARD;
+            }
+        }
+        let fg = wins::foreground();
+        let target = if self.panel() == Some(&What::Keyboard) && self.before != 0 { self.before } else { fg };
+        let hkl = input_lang::active(target);
+        if hkl != 0 && hkl != self.st.keyboard {
+            self.st.keyboard = hkl;
+            self.dirty |= topic::KEYBOARD;
         }
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.

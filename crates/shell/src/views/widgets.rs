@@ -20,6 +20,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
+        What::Keyboard => {
+            let rows = st.keyboards.len().max(1) as f32;
+            (312.0, (PAD * 2.0 + 30.0 + rows * 58.0 - 6.0 + 10.0 + 34.0).min(max))
+        }
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -53,11 +57,46 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     ui.text(s, h, 15.0, 600, ui.c.text);
 }
 
+fn keyboard(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    title(ui, &mut a, tr("Keyboard layout"), "Win + Space");
+    let active = st.current_keyboard().map(|k| k.hkl);
+    for (idx, k) in st.keyboards.iter().enumerate() {
+        let r = a.cut_top(52.0);
+        if idx + 1 < st.keyboards.len() {
+            a.cut_top(6.0);
+        }
+        let on = active == Some(k.hkl);
+        ui.p.fill(r, 14.0, if on { c.accent.alpha(0.22) } else { c.card });
+        if on {
+            ui.p.fill(rect(r.x + 4.0, r.cy() - 11.0, 3.5, 22.0), 1.75, c.accent);
+        }
+        let label = if k.layout.is_empty() { format!("{} {}", k.code, k.language) } else { format!("{} {} — {}", k.code, k.language, k.layout) };
+        let s = ui.spot(r, &label, 14.0, Act::Keyboard(k.hkl));
+        s.role = Role::Radio(on);
+        ui.center(&k.code, rect(r.x + 12.0, r.y, 44.0, r.h), 14.5, 700, if on { c.accent } else { c.text });
+        let tx = r.x + 60.0;
+        let tw = r.w - if on { 96.0 } else { 72.0 };
+        if k.layout.is_empty() {
+            ui.text(&k.language, rect(tx, r.y, tw, r.h), 13.0, 600, c.text);
+        } else {
+            ui.text(&k.language, rect(tx, r.y + 8.0, tw, 18.0), 13.0, 600, c.text);
+            ui.text(&k.layout, rect(tx, r.y + 27.0, tw, 16.0), 11.5, 400, c.dim);
+        }
+        if on {
+            ui.p.icon(g::CHECK, rect(r.right() - 34.0, r.y, 24.0, r.h), 13.0, c.accent);
+        }
+    }
+    a.cut_top(10.0);
+    ui.button(a.cut_top(34.0), Some(g::SETTINGS), tr("More keyboard settings"), Kind::Quiet, Act::Url("ms-settings:regionlanguage".into()));
+}
+
 pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Keyboard => return keyboard(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {

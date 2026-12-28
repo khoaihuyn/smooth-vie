@@ -553,3 +553,5 @@ km/h = km/h
 Auto = Auto
 Fans = Wentylatory
 No fan sensor = Brak czujnika wentylatora
+Keyboard layout = Układ klawiatury
+More keyboard settings = Więcej ustawień klawiatury

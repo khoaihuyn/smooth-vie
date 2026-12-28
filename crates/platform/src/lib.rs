@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod files;
 pub mod image;
+pub mod input_lang;
 pub mod keys;
 pub mod media;
 pub mod net;

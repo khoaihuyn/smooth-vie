@@ -556,3 +556,5 @@ km/h = km/h
 Auto = 自動
 Fans = ファン
 No fan sensor = ファンセンサーなし
+Keyboard layout = キーボードレイアウト
+More keyboard settings = その他のキーボード設定

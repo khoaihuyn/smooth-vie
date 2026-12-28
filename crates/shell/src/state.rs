@@ -37,6 +37,8 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// Windows keyboard input languages and layouts.
+    Keyboard,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -218,6 +220,7 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     RefreshTray,
+    Keyboard(isize),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -399,6 +402,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub keyboards: Vec<os::input_lang::Layout>,
+    pub keyboard: isize,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -486,6 +491,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            keyboards: vec![],
+            keyboard: 0,
             weather: None,
             towns: vec![],
             events: vec![],
@@ -536,11 +543,15 @@ impl State {
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }
+    /// Text currently shown in a field, including any active IME preedit (e.g. Vietnamese Telex).
+    pub fn draft_shown(&self, f: Field) -> String {
+        self.drafts.get(&f).map_or_else(String::new, TextBox::display_text)
+    }
     /// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
     /// it. In a search the best is always the first.
     pub fn newest(&self) -> usize {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
-        self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
+        self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft_shown(Field::Clips).trim().is_empty()).unwrap_or(0)
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
@@ -620,6 +631,10 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// The active Windows keyboard layout, falling back to the first installed layout.
+    pub fn current_keyboard(&self) -> Option<&os::input_lang::Layout> {
+        os::input_lang::find(&self.keyboards, self.keyboard).or_else(|| self.keyboards.first())
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

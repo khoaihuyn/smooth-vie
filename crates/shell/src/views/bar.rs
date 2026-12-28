@@ -334,6 +334,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            if st.keyboards.len() > 1 {
+                let cur = st.current_keyboard();
+                let code = cur.map_or("ENG", |k| k.code.as_str());
+                let detail = cur.map_or_else(String::new, |k| if k.layout.is_empty() { k.language.clone() } else { format!("{} — {}", k.language, k.layout) });
+                let from = f.x;
+                f.gap(9.0);
+                f.sized(code, "ENG", 12.5, 600, c.text);
+                f.gap(9.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, tr("Keyboard layout"), 16.0, Act::Toggle(What::Keyboard));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = detail.clone();
+                    if !detail.is_empty() {
+                        s.tip = Some(detail);
+                    }
+                }
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {

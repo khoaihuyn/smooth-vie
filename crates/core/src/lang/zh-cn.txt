@@ -556,3 +556,5 @@ km/h = km/h
 Auto = 自动
 Fans = 风扇
 No fan sensor = 无风扇传感器
+Keyboard layout = 键盘布局
+More keyboard settings = 更多键盘设置

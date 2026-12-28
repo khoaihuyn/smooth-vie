@@ -557,3 +557,5 @@ km/h = km/h
 Auto = Tự động
 Fans = Quạt tản nhiệt
 No fan sensor = Không có cảm biến quạt
+Keyboard layout = Bố cục bàn phím
+More keyboard settings = Cài đặt bàn phím khác
