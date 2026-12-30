@@ -171,9 +171,9 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.04 (crystal-clear liquid glass) – 0.95 (nearly solid).
+    /// 0.0 (completely clear glass) – 0.95 (nearly solid).
     pub tint: f32,
-    /// 0.0 (crispest backdrop) – 1.0 (deep creamy Gaussian blur) across the whole system.
+    /// 0.0 (crystal clear, no blur) – 1.0 (deep creamy Gaussian blur) across the whole system.
     pub blur: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -185,7 +185,7 @@ pub struct Look {
 }
 
 impl Look {
-    pub const TINT_MIN: f32 = 0.04;
+    pub const TINT_MIN: f32 = 0.0;
     pub const TINT_MAX: f32 = 0.95;
     pub const BLUR_MIN: f32 = 0.0;
     pub const BLUR_MAX: f32 = 1.0;
@@ -584,7 +584,7 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (Look::TINT_MAX, "", 2));
-        assert_eq!(Config::parse("[look]\ntint = 0.0\nblur = -1.0\n").look.tint, Look::TINT_MIN);
+        assert_eq!(Config::parse("[look]\ntint = -1.0\nblur = -1.0\n").look.tint, Look::TINT_MIN);
         assert_eq!(Config::parse("[look]\nblur = -1.0\n").look.blur, Look::BLUR_MIN);
         assert_eq!(Config::parse("[look]\nblur = 3.0\n").look.blur, Look::BLUR_MAX);
         assert_eq!(Config::parse("[look]\ntint = 0.14\nblur = 0.6\n").look.blur, 0.6);

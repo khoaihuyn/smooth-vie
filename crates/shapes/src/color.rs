@@ -148,7 +148,7 @@ pub struct Palette {
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.04, 0.95);
+        let strength = strength.clamp(0.0, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
@@ -176,8 +176,8 @@ impl Palette {
                 bad: rgb(0xf87171),
             }
         } else {
-            // White glass needs more body than black, yet still unlocks crystal-clear liquid glass below 0.3.
-            let ls = if strength < 0.3 { 0.10 + (strength - 0.04) / 0.26 * (0.566 - 0.10) } else { 1.0 - (1.0 - strength) * 0.62 };
+            // White glass needs more body than black, yet scales all the way to crystal-clear below 0.3.
+            let ls = if strength < 0.3 { strength / 0.3 * 0.566 } else { 1.0 - (1.0 - strength) * 0.62 };
             let bottom = (ls + 0.06 * (strength / 0.3).min(1.0)).min(0.97);
             let base = Color::from_hsl(h, 0.30, 0.97);
             let mut accent = accent;

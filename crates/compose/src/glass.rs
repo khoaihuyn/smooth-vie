@@ -41,8 +41,10 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
-    /// Gaussian blur sigma in physical pixels applied across all live/wallpaper glass surfaces.
-    pub blur: f32,
+    /// Opacity of the frosted blur backdrop layer (`0.0` = crystal clear, `1.0` = full frosted glass).
+    pub blur_alpha: f32,
+    /// Extra GPU Gaussian blur sigma in physical pixels applied above 70% blur.
+    pub blur_sigma: f32,
 }
 
 impl GlassStyle {
@@ -57,7 +59,10 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, blur: blur.clamp(0.0, 1.0) * 48.0 * scale })
+        let b = blur.clamp(0.0, 1.0);
+        let blur_alpha = (b / 0.70).clamp(0.0, 1.0);
+        let blur_sigma = if b > 0.70 { ((b - 0.70) / 0.30) * 32.0 * scale } else { 0.0 };
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, blur_alpha, blur_sigma })
     }
 }
 
@@ -213,34 +218,39 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        let liquid = p.tint.0.a < 0.25;
+        let liquid = p.tint.0.a < 0.25 || s.blur_alpha < 0.85;
+        let mut backdrop_alpha = 1.0f32;
         match &s.backdrop {
             Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Chain user-configurable GPU Gaussian blur + saturation boost over the live backdrop.
-                    let sat = match (liquid, p.dark) {
-                        (true, true) => 1.75,
-                        (false, true) => 1.55,
-                        (_, false) => 1.35,
-                    };
-                    let make = |sigma: f32| -> Result<CompositionEffectBrush> {
-                        let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                        let input: IGraphicsEffectSource = if sigma > 0.5 { Effect::blur(src.cast()?, sigma).cast()? } else { src.cast()? };
-                        let fx = Effect::saturation(input, sat);
-                        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                        brush.SetSourceParameter(h!("behind"), &behind)?;
-                        Ok(brush)
-                    };
-                    match make(s.blur).or_else(|_| make(0.0)) {
-                        Ok(brush) => self.backdrop.SetBrush(&brush)?,
-                        Err(_) => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+                backdrop_alpha = s.blur_alpha;
+                if backdrop_alpha > 0.001 {
+                    if let Ok(behind) = c.CreateHostBackdropBrush() {
+                        // Chain user-configurable GPU Gaussian blur + saturation boost over the live backdrop.
+                        let sat = match (liquid, p.dark) {
+                            (true, true) => 1.75,
+                            (false, true) => 1.55,
+                            (_, false) => 1.35,
+                        };
+                        let make = |sigma: f32| -> Result<CompositionEffectBrush> {
+                            let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                            let input: IGraphicsEffectSource = if sigma > 0.5 { Effect::blur(src.cast()?, sigma).cast()? } else { src.cast()? };
+                            let fx = Effect::saturation(input, sat);
+                            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                            brush.SetSourceParameter(h!("behind"), &behind)?;
+                            Ok(brush)
+                        };
+                        match make(s.blur_sigma).or_else(|_| make(0.0)) {
+                            Ok(brush) => self.backdrop.SetBrush(&brush)?,
+                            Err(_) => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+                        }
+                    } else {
+                        self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                     }
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
             Backdrop::Wallpaper(b) => {
-                let blurred = if s.blur > 0.5 { blur_wallpaper(c, b, s.blur * 0.45).ok() } else { None };
+                backdrop_alpha = s.blur_alpha;
+                let blurred = if s.blur_sigma > 0.5 { blur_wallpaper(c, b, s.blur_sigma * 0.45).ok() } else { None };
                 match blurred {
                     Some(brush) => self.backdrop.SetBrush(&brush)?,
                     None => self.backdrop.SetBrush(b)?,
@@ -248,13 +258,16 @@ impl Glass {
             }
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
+        self.backdrop.SetIsVisible(backdrop_alpha > 0.001)?;
+        self.backdrop.SetOpacity(backdrop_alpha)?;
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live) && backdrop_alpha > 0.001;
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.blur.max(s.shadow_reach * 0.6)))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.blur_sigma.max(s.shadow_reach * 0.6)))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
+                f.SetOpacity(backdrop_alpha)?;
             }
             f.SetIsVisible(live)?;
         }
