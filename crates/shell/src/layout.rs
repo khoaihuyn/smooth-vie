@@ -10,8 +10,8 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
-/// Top inset for the compact iPhone-style Dynamic Island notch.
-pub const DI_TOP: f32 = 4.0;
+/// Top offset (`2.0`) for the slim Dynamic Island pill near the top edge.
+pub const DI_TOP: f32 = 2.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 

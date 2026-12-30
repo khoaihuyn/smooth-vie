@@ -821,7 +821,7 @@ impl Surface {
             glass.over()?;
         }
         if cx.st.cfg.bar.top_pill() && (matches!(what, What::Island(smooth_core::config::Island::Pill)) || crate::overlay::panel_owner(what) == Some(smooth_core::config::Island::Pill)) {
-            glass.set_obsidian(true);
+            glass.set_shadowless(true);
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;

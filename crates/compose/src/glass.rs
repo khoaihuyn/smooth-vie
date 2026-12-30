@@ -103,7 +103,8 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
-    obsidian: Cell<bool>,
+    /// Disable the outer drop shadow (used for the top Dynamic Island pill).
+    shadowless: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -180,15 +181,15 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
-            obsidian: Cell::new(false),
+            shadowless: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
     }
 
-    /// Pure OLED-black Dynamic Island hardware look (used in dark theme for the top notch).
-    pub fn set_obsidian(&self, on: bool) {
-        self.obsidian.set(on);
+    /// Hide the outer drop shadow while preserving live frosted-glass blur.
+    pub fn set_shadowless(&self, on: bool) {
+        self.shadowless.set(on);
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -210,29 +211,24 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        let obsidian = self.obsidian.get() && p.dark;
-        if obsidian {
-            self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color { r: 0.016, g: 0.016, b: 0.024, a: 1.0 }))?)?;
-        } else {
-            match &s.backdrop {
-                Backdrop::Live => {
-                    if let Ok(behind) = c.CreateHostBackdropBrush() {
-                        // Raw blur washes colours out; put some life back.
-                        let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                        let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                        brush.SetSourceParameter(h!("behind"), &behind)?;
-                        self.backdrop.SetBrush(&brush)?;
-                    } else {
-                        self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
-                    }
+        match &s.backdrop {
+            Backdrop::Live => {
+                if let Ok(behind) = c.CreateHostBackdropBrush() {
+                    // Raw blur washes colours out; put some life back.
+                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                    brush.SetSourceParameter(h!("behind"), &behind)?;
+                    self.backdrop.SetBrush(&brush)?;
+                } else {
+                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
-                Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-                Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
             }
+            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = !obsidian && matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -243,7 +239,7 @@ impl Glass {
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if !obsidian && matches!(s.backdrop, Backdrop::Wallpaper(_)) {
+        if let Backdrop::Wallpaper(_) = s.backdrop {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
@@ -255,19 +251,18 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        let (t0, t1) = if obsidian { (Color { r: 0.10, g: 0.10, b: 0.14, a: 0.22 }, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }) } else { p.tint };
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(t0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(t1))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        let (r0, r1) = if obsidian { (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.05)) } else { (p.rim, p.rim.alpha(p.rim.a * 0.3)) };
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(r0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(r1))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
+        self.shadow.SetIsVisible(!self.shadowless.get())?;
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;

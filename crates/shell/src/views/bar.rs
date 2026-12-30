@@ -13,10 +13,10 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-/// Compact iPhone-style Dynamic Island heights when pinned at the top edge.
-pub const DI_H: f32 = 30.0;
-pub const DI_TOAST_H: f32 = 44.0;
-pub const DI_SHOT_H: f32 = 36.0;
+/// Compact iPhone-style flush notch heights when pinned at the top edge.
+pub const DI_H: f32 = 25.0;
+pub const DI_TOAST_H: f32 = 38.0;
+pub const DI_SHOT_H: f32 = 30.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
@@ -638,159 +638,159 @@ pub fn music_color(st: &State) -> Color {
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let (h, ph, gap) = if st.cfg.bar.top_pill() { (24.0, DI_SHOT_H, 6.0) } else { (SHOT_H, PILL_H, SHOT_GAP) };
-    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, if st.cfg.bar.top_pill() { 44.0 } else { 64.0 }).round();
+    let (h, ph, gap) = if st.cfg.bar.top_pill() { (20.0, DI_SHOT_H, 8.0) } else { (SHOT_H, PILL_H, SHOT_GAP) };
+    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, if st.cfg.bar.top_pill() { 38.0 } else { 64.0 }).round();
     Some(rect(gap, (ph - h) / 2.0, w, h))
 }
 
-/// Compact iPhone-notch Dynamic Island layout when pinned to the top edge.
+/// Compact iPhone-notch Dynamic Island layout when pinned flush to the top edge.
 fn pill_island(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
             f.gap(12.0);
-            f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.0, c.accent));
-            f.gap(7.0);
-            f.text(&greeting(st), 12.0, 600, c.text);
+            f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 2.5, c.accent));
+            f.gap(6.0);
+            f.text(&greeting(st), 11.5, 600, c.text);
             f.gap(12.0);
         }
         Pill::Agents => {
             let list = st.busy_agents();
             let Some(a) = list.first() else { return };
             let waits = a.phase.waits();
-            f.gap(7.0);
-            f.add(18.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(18.0, 18.0)),
-                None => ui.p.icon(g::CODE, r, 13.0, c.dim),
+            f.gap(8.0);
+            f.add(16.0, |ui, r| match st.t3() {
+                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(16.0, 16.0)),
+                None => ui.p.icon(g::CODE, r, 12.0, c.dim),
             });
-            f.gap(7.0);
+            f.gap(6.0);
             let n = list.len() as u64;
             let title = match n {
                 1 => a.title.clone(),
                 _ if waits => plural(n, "agent waits for you", "agents wait for you"),
                 _ => plural(n, "agent at work", "agents at work"),
             };
-            let w = (f.sh.measure(&title, 12.0, 600, None).0.ceil() + 2.0).clamp(54.0, 140.0);
-            f.add(w, |ui, r| ui.text(&title, r, 12.0, 600, if waits { c.warn } else { c.text }));
+            let w = (f.sh.measure(&title, 11.5, 600, None).0.ceil() + 2.0).clamp(52.0, 132.0);
+            f.add(w, |ui, r| ui.text(&title, r, 11.5, 600, if waits { c.warn } else { c.text }));
             f.gap(10.0);
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            f.gap(6.0);
-            f.add(20.0, |ui, r| {
-                let r = r.center(20.0, 20.0);
+            f.gap(9.0);
+            f.add(16.0, |ui, r| {
+                let r = r.center(16.0, 16.0);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 6.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, 4.5, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
-            f.gap(7.0);
-            let w = (f.sh.measure(&t.title, 12.0, 600, None).0.ceil() + 2.0).clamp(56.0, 124.0);
+            f.gap(6.0);
+            let w = (f.sh.measure(&t.title, 11.5, 600, None).0.ceil() + 2.0).clamp(52.0, 118.0);
             f.add(w, |ui, r| {
-                let full = ui.p.measure(&t.title, 12.0, 600);
-                let style = Ui::style(12.0, 600, c.text, Align::Left);
+                let full = ui.p.measure(&t.title, 11.5, 600);
+                let style = Ui::style(11.5, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((r, t.title.clone(), style));
                 } else {
                     ui.p.text(&t.title, r, style);
                 }
             });
-            f.gap(8.0);
-            f.add(20.0, |ui, r| ui.out.wave = Some((r.center(20.0, 14.0), music_color(st))));
-            f.gap(8.0);
+            f.gap(7.0);
+            f.add(18.0, |ui, r| ui.out.wave = Some((r.center(18.0, 12.0), music_color(st))));
+            f.gap(9.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             let left = t.left().as_secs_f32();
-            f.gap(6.0);
-            f.add(18.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 7.5, 2.2, left / t.total.max(1) as f32, c.accent, c.track);
-                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 8.5, c.dim);
+            f.gap(8.0);
+            f.add(16.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 6.5, 2.0, left / t.total.max(1) as f32, c.accent, c.track);
+                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 7.5, c.dim);
             });
             f.gap(6.0);
-            f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 12.5, 600, c.text);
-            f.gap(6.0);
-            f.add(22.0, |ui, r| {
-                let r = r.center(22.0, 22.0);
+            f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 11.5, 600, c.text);
+            f.gap(5.0);
+            f.add(20.0, |ui, r| {
+                let r = r.center(20.0, 20.0);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
-            f.gap(5.0);
+            f.gap(6.0);
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
             f.gap(10.0);
-            f.add(24.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(24.0, 24.0)),
-                Some(picked) => ui.p.fill(r.center(22.0, 22.0), 7.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(20.0, 20.0)),
-                None => ui.p.icon(g::BELL, r, 16.0, c.dim),
-            });
-            f.gap(9.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 12.5, 600, None).0.max(f.sh.measure(&body, 11.5, 400, None).0).clamp(110.0, 230.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 6.0, r.w, 17.0), 12.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 22.0, r.w, 16.0), 11.5, 400, c.dim);
-            });
-            f.gap(6.0);
-            f.add(24.0, |ui, r| {
-                ui.icon_button(r.center(24.0, 24.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+            f.add(22.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(22.0, 22.0)),
+                Some(picked) => ui.p.fill(r.center(20.0, 20.0), 6.0, picked),
+                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(18.0, 18.0)),
+                None => ui.p.icon(g::BELL, r, 15.0, c.dim),
             });
             f.gap(8.0);
+            let body = n.body.replace('\n', " · ");
+            let w = f.sh.measure(&n.title, 12.0, 600, None).0.max(f.sh.measure(&body, 11.0, 400, None).0).clamp(105.0, 220.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 4.0, r.w, 16.0), 12.0, 600, c.text);
+                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 19.0, r.w, 15.0), 11.0, 400, c.dim);
+            });
+            f.gap(6.0);
+            f.add(22.0, |ui, r| {
+                ui.icon_button(r.center(22.0, 22.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+            });
+            f.gap(9.0);
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
-            f.gap(6.0);
+            f.gap(8.0);
             f.add(place.w, |ui, r| {
                 let r = r.center(place.w, place.h);
                 match item.face().and_then(|p| st.icon(&format!("{}{p}", crate::icons::BIG))) {
                     Some(b) if !shot.away => {
-                        ui.p.image(&b, r, 7.0, 1.0);
-                        ui.p.stroke(r, 7.0, 1.0, c.line);
+                        ui.p.image(&b, r, 6.0, 1.0);
+                        ui.p.stroke(r, 6.0, 1.0, c.line);
                     }
-                    _ => ui.p.fill(r, 7.0, c.track),
+                    _ => ui.p.fill(r, 6.0, c.track),
                 }
             });
-            f.gap(8.0);
+            f.gap(7.0);
             let title = tr("Screenshot");
-            let w = f.sh.measure(title, 12.0, 600, None).0.ceil() + 2.0;
-            f.add(w, |ui, r| ui.text(title, r, 12.0, 600, c.text));
-            f.gap(12.0);
+            let w = f.sh.measure(title, 11.5, 600, None).0.ceil() + 2.0;
+            f.add(w, |ui, r| ui.text(title, r, 11.5, 600, c.text));
+            f.gap(10.0);
         }
         Pill::Code => {
             let Some(k) = &st.code else { return };
             f.gap(10.0);
-            f.icon(g::KEY, 12.0, c.dim);
+            f.icon(g::KEY, 11.0, c.dim);
             f.gap(6.0);
-            f.text(&spaced(&k.digits), 13.5, 600, c.text);
-            f.gap(7.0);
-            f.icon(if k.copied { g::CHECK } else { g::COPY }, 12.0, if k.copied { c.good } else { c.dim });
+            f.text(&spaced(&k.digits), 12.5, 600, c.text);
+            f.gap(6.0);
+            f.icon(if k.copied { g::CHECK } else { g::COPY }, 11.0, if k.copied { c.good } else { c.dim });
             f.gap(10.0);
         }
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             f.gap(10.0);
-            f.icon(volume_glyph(st), 13.0, c.text);
-            f.gap(8.0);
-            f.add(92.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 2.25, r.w, 4.5);
-                ui.p.fill(b, 2.25, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 4.5 } else { 0.0 }), b.h), 2.25, c.accent);
+            f.icon(volume_glyph(st), 12.0, c.text);
+            f.gap(7.0);
+            f.add(84.0, |ui, r| {
+                let b = rect(r.x, r.cy() - 2.0, r.w, 4.0);
+                ui.p.fill(b, 2.0, c.track);
+                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 4.0 } else { 0.0 }), b.h), 2.0, c.accent);
             });
-            f.gap(8.0);
-            f.sized(&percent(v), "100%", 11.5, 600, c.text);
+            f.gap(7.0);
+            f.sized(&percent(v), "100%", 11.0, 600, c.text);
             f.gap(10.0);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
             f.gap(10.0);
-            f.icon(g::CALENDAR, 12.0, c.accent);
+            f.icon(g::CALENDAR, 11.0, c.accent);
             f.gap(6.0);
-            let w = f.sh.measure(&title, 12.0, 600, None).0.min(130.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&title, r, 12.0, 600, c.text));
-            f.gap(6.0);
-            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 11.5, 400, c.dim);
+            let w = f.sh.measure(&title, 11.5, 600, None).0.min(125.0).ceil() + 1.0;
+            f.add(w, |ui, r| ui.text(&title, r, 11.5, 600, c.text));
+            f.gap(5.0);
+            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 11.0, 400, c.dim);
             f.gap(10.0);
         }
     }
