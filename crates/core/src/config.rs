@@ -55,6 +55,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
+choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -105,26 +106,11 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
-    ShowDesktop,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] = &[
-        Island::Status,
-        Island::Pill,
-        Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Disk,
-        Island::Network,
-        Island::Fan,
-        Island::Ai,
-        Island::Github,
-        Island::ScreenTime,
-        Island::Wallpaper,
-        Island::Tray,
-        Island::ShowDesktop,
-    ];
+    pub const ALL: &'static [Island] =
+        &[Self::Status, Self::Pill, Self::Apps, Self::Memory, Self::Cpu, Self::Disk, Self::Network, Self::Fan, Self::Ai, Self::Github, Self::ScreenTime, Self::Wallpaper, Self::Tray];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -149,8 +135,7 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
-    /// `auto`, or the code of one of the languages in `i18n`.
-    pub language: String,
+    pub language: Lang,
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
@@ -192,6 +177,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Float the pill at the top-centre edge as a Dynamic Island that opens on hover.
+    pub dynamic_island: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -227,6 +214,18 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    /// Whether the pill sits at the top edge as an independent Dynamic Island.
+    pub fn top_pill(&self) -> bool {
+        self.dynamic_island && self.edge == Edge::Bottom
+    }
+    /// Which screen edge an island belongs to.
+    pub fn island_edge(&self, i: Island) -> Edge {
+        if i == Island::Pill && self.top_pill() {
+            Edge::Top
+        } else {
+            self.edge
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -291,8 +290,6 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
-    /// Read what the Claude app and Claude Code tell.
-    pub claude: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -307,7 +304,7 @@ pub struct Ai {
 impl Default for General {
     fn default() -> Self {
         Self {
-            language: crate::i18n::AUTO.into(),
+            language: Lang::Auto,
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
@@ -346,6 +343,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            dynamic_island: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -394,7 +392,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -441,15 +439,7 @@ impl Config {
         c.repair();
         c
     }
-    /// Does anything need the notifications of other programs? If not, nobody reads them.
-    pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
-    }
     pub fn repair(&mut self) {
-        // A language this version does not have, from a newer one or a typo, follows the system.
-        if crate::i18n::find(&self.general.language).is_none() {
-            self.general.language = crate::i18n::AUTO.into();
-        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -500,8 +490,6 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
-        assert!(!c.bar.order.contains(&Island::ShowDesktop));
-        c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -521,15 +509,6 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
-    }
-    #[test]
-    fn languages_round_trip() {
-        for lang in ["auto", "en", "pl", "ru"] {
-            let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
-            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-            assert_eq!(c.general.language, lang);
-        }
-        assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
     #[test]
     fn one_bad_value_costs_one_value() {
