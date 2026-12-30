@@ -558,3 +558,5 @@ Fans = Fanlar
 No fan sensor = Fan sensörü yok
 Keyboard layout = Klavye düzeni
 More keyboard settings = Diğer klavye ayarları
+Dynamic Island at the top = Üstte Dynamic Island
+Moves the pill to the top edge and opens it on hover = Hapı üst kenara taşır ve üzerine gelindiğinde açar

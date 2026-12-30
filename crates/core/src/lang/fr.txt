@@ -556,3 +556,5 @@ Fans = Ventilateurs
 No fan sensor = Aucun capteur de ventilateur
 Keyboard layout = Disposition du clavier
 More keyboard settings = Plus de paramètres du clavier
+Dynamic Island at the top = Dynamic Island en haut
+Moves the pill to the top edge and opens it on hover = Déplace la pilule sur le bord supérieur et l’ouvre au survol

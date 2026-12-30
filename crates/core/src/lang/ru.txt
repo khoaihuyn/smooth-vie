@@ -555,3 +555,5 @@ Fans = Вентиляторы
 No fan sensor = Нет датчика вентилятора
 Keyboard layout = Раскладка клавиатуры
 More keyboard settings = Другие настройки клавиатуры
+Dynamic Island at the top = Dynamic Island сверху
+Moves the pill to the top edge and opens it on hover = Переносит капсулу к верхнему краю и открывает её при наведении

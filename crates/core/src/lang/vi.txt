@@ -559,3 +559,5 @@ Fans = Quạt tản nhiệt
 No fan sensor = Không có cảm biến quạt
 Keyboard layout = Bố cục bàn phím
 More keyboard settings = Cài đặt bàn phím khác
+Dynamic Island at the top = Dynamic Island ở mép trên
+Moves the pill to the top edge and opens it on hover = Đưa viên thuốc lên mép trên màn hình và tự mở khi rê chuột vào

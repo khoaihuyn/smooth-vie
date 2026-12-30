@@ -558,3 +558,5 @@ Fans = 風扇
 No fan sensor = 無風扇感測器
 Keyboard layout = 鍵盤配置
 More keyboard settings = 更多鍵盤設定
+Dynamic Island at the top = 頂部動態島
+Moves the pill to the top edge and opens it on hover = 將膠囊移至螢幕頂部邊緣，懸停時自動展開

@@ -557,3 +557,5 @@ Fans = 팬
 No fan sensor = 팬 센서 없음
 Keyboard layout = 키보드 레이아웃
 More keyboard settings = 추가 키보드 설정
+Dynamic Island at the top = 상단에 Dynamic Island 표시
+Moves the pill to the top edge and opens it on hover = 알약을 상단 가장자리로 옮기고 마우스를 올리면 엽니다

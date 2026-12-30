@@ -558,3 +558,5 @@ Fans = ファン
 No fan sensor = ファンセンサーなし
 Keyboard layout = キーボードレイアウト
 More keyboard settings = その他のキーボード設定
+Dynamic Island at the top = 上部にDynamic Islandを表示
+Moves the pill to the top edge and opens it on hover = ピルを上端に移動し、カーソルを合わせると開きます
