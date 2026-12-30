@@ -103,6 +103,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
+    obsidian: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -179,9 +180,15 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
+            obsidian: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
+    }
+
+    /// Pure OLED-black Dynamic Island hardware look (used in dark theme for the top notch).
+    pub fn set_obsidian(&self, on: bool) {
+        self.obsidian.set(on);
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -203,24 +210,29 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+        let obsidian = self.obsidian.get() && p.dark;
+        if obsidian {
+            self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color { r: 0.016, g: 0.016, b: 0.024, a: 1.0 }))?)?;
+        } else {
+            match &s.backdrop {
+                Backdrop::Live => {
+                    if let Ok(behind) = c.CreateHostBackdropBrush() {
+                        // Raw blur washes colours out; put some life back.
+                        let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                        let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                        brush.SetSourceParameter(h!("behind"), &behind)?;
+                        self.backdrop.SetBrush(&brush)?;
+                    } else {
+                        self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+                    }
                 }
+                Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+                Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = !obsidian && matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -231,7 +243,7 @@ impl Glass {
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
+        if !obsidian && matches!(s.backdrop, Backdrop::Wallpaper(_)) {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
@@ -243,15 +255,17 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        let (t0, t1) = if obsidian { (Color { r: 0.10, g: 0.10, b: 0.14, a: 0.22 }, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }) } else { p.tint };
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(t0))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(t1))?)?;
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        let (r0, r1) = if obsidian { (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.05)) } else { (p.rim, p.rim.alpha(p.rim.a * 0.3)) };
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(r0))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(r1))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;
@@ -305,6 +319,84 @@ impl Glass {
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
         Ok(())
+    }
+    /// Dynamic Island radial bloom from the exact top-center screen edge outward.
+    pub fn bloom_island(&self, s: Shape, total: Duration) -> Result<()> {
+        let target = self.numbers(s);
+        {
+            let mut vals = self.values.borrow_mut();
+            for (i, a) in vals.iter_mut().enumerate() {
+                *a = Animated::new(target[i]);
+            }
+        }
+        if total.is_zero() {
+            for (i, n) in NAMES.iter().enumerate() {
+                self.props.InsertScalar(n, target[i])?;
+                put(&self.props, n, target[i])?;
+            }
+            fade(&self.content, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+            return fade(&self.above, None, 1.0, Duration::ZERO, Duration::ZERO);
+        }
+        let c = &self.gfx.compositor;
+        for i in [0, 1, 4] {
+            self.props.InsertScalar(NAMES[i], target[i])?;
+            put(&self.props, NAMES[i], target[i])?;
+        }
+        let bloom = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.30, Y: 1.0 })?;
+        let settle = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.33, Y: 0.0 }, Vector2 { X: 0.67, Y: 1.0 })?;
+        let start_w = 6.0f32.min(s.rect.w);
+        let start_h = 4.0f32.min(s.rect.h);
+        // Radiate vertically and horizontally outward from the exact top-center point.
+        let ah = c.CreateScalarKeyFrameAnimation()?;
+        ah.InsertKeyFrame(0.0, start_h)?;
+        ah.InsertKeyFrameWithEasingFunction(0.62, s.rect.h * 1.05, &bloom)?;
+        ah.InsertKeyFrameWithEasingFunction(1.0, s.rect.h, &settle)?;
+        ah.SetDuration(span(total))?;
+        self.props.StartAnimation(h!("h"), &ah)?;
+        let aw = c.CreateScalarKeyFrameAnimation()?;
+        aw.InsertKeyFrame(0.0, start_w)?;
+        aw.InsertKeyFrameWithEasingFunction(0.72, s.rect.w * 1.045, &bloom)?;
+        aw.InsertKeyFrameWithEasingFunction(1.0, s.rect.w, &settle)?;
+        aw.SetDuration(span(total))?;
+        self.props.StartAnimation(h!("w"), &aw)?;
+        let ao = c.CreateScalarKeyFrameAnimation()?;
+        ao.InsertKeyFrame(0.0, 0.0)?;
+        ao.InsertKeyFrame(0.28, 0.0)?;
+        ao.InsertKeyFrameWithEasingFunction(0.76, 1.0, &bloom)?;
+        ao.InsertKeyFrame(1.0, 1.0)?;
+        ao.SetDuration(span(total))?;
+        self.content.StartAnimation(h!("Opacity"), &ao)?;
+        self.above.StartAnimation(h!("Opacity"), &ao)
+    }
+    /// Reverse Dynamic Island collapse smoothly back into the top-center screen edge.
+    pub fn shrink_island(&self, s: Shape, total: Duration) -> Result<()> {
+        if total.is_zero() {
+            fade(&self.content, None, 0.0, Duration::ZERO, Duration::ZERO)?;
+            return fade(&self.above, None, 0.0, Duration::ZERO, Duration::ZERO);
+        }
+        let c = &self.gfx.compositor;
+        let in_ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
+        let end_w = 6.0f32.min(s.rect.w);
+        let end_h = 4.0f32.min(s.rect.h);
+        let ao = c.CreateScalarKeyFrameAnimation()?;
+        ao.InsertKeyFrame(0.0, 1.0)?;
+        ao.InsertKeyFrameWithEasingFunction(0.32, 0.0, &in_ease)?;
+        ao.InsertKeyFrame(1.0, 0.0)?;
+        ao.SetDuration(span(total))?;
+        self.content.StartAnimation(h!("Opacity"), &ao)?;
+        self.above.StartAnimation(h!("Opacity"), &ao)?;
+        let aw = c.CreateScalarKeyFrameAnimation()?;
+        aw.InsertKeyFrame(0.0, s.rect.w)?;
+        aw.InsertKeyFrameWithEasingFunction(0.85, end_w, &in_ease)?;
+        aw.InsertKeyFrame(1.0, end_w)?;
+        aw.SetDuration(span(total))?;
+        self.props.StartAnimation(h!("w"), &aw)?;
+        let ah = c.CreateScalarKeyFrameAnimation()?;
+        ah.InsertKeyFrame(0.0, s.rect.h)?;
+        ah.InsertKeyFrame(0.15, s.rect.h)?;
+        ah.InsertKeyFrameWithEasingFunction(1.0, end_h, &in_ease)?;
+        ah.SetDuration(span(total))?;
+        self.props.StartAnimation(h!("h"), &ah)
     }
     /// Where it is on screen right now.
     pub fn shape(&self, now: Instant) -> Shape {

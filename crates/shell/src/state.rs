@@ -632,6 +632,18 @@ impl State {
             Pill::Idle
         }
     }
+    /// Whether the top Dynamic Island has live content to display (actively playing media/video, notification, volume, timer, code, screenshot, event, or agent).
+    pub fn dynamic_island_active(&self) -> bool {
+        let now = Instant::now();
+        self.volume_until.is_some_and(|t| t > now)
+            || self.toast.as_ref().is_some_and(|t| t.until > now)
+            || self.shot.is_some_and(|s| s.until > now)
+            || self.code.as_ref().is_some_and(|c| c.until > now)
+            || self.timer.is_some()
+            || self.track.as_ref().is_some_and(|t| t.playing)
+            || self.next_event().is_some()
+            || !self.busy_agents().is_empty()
+    }
     /// The active Windows keyboard layout, falling back to the first installed layout.
     pub fn current_keyboard(&self) -> Option<&os::input_lang::Layout> {
         os::input_lang::find(&self.keyboards, self.keyboard).or_else(|| self.keyboards.first())
@@ -730,5 +742,31 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn dynamic_island_only_activates_for_live_media_or_alerts() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        assert!(!st.dynamic_island_active());
+        st.track = Some(os::media::Track {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            app: "Spotify".into(),
+            playing: false,
+            position: 0.0,
+            duration: 100.0,
+            at: Instant::now(),
+            cover: None,
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        });
+        assert!(!st.dynamic_island_active(), "paused media should keep Dynamic Island hidden");
+        st.track.as_mut().unwrap().playing = true;
+        assert!(st.dynamic_island_active(), "playing media/video activates Dynamic Island");
+        st.track = None;
+        assert!(!st.dynamic_island_active());
+        st.volume_until = Some(Instant::now() + Duration::from_secs(2));
+        assert!(st.dynamic_island_active());
     }
 }

@@ -58,6 +58,52 @@ impl Carrier {
         scale(&self.visual, None, to.scale, on, after)?;
         fade(&self.visual, None, 0.0, time, after)
     }
+    /// Emerge smoothly from the top-center screen bezel (`-top_inset -> 0`) without squishing inner content.
+    pub fn enter_island(&self, start_dy: f32, total: Duration) -> Result<()> {
+        self.gone.set(None);
+        crate::glass::put(&self.visual, h!("Offset.X"), 0.0)?;
+        crate::glass::put(&self.visual, h!("Scale.X"), 1.0)?;
+        crate::glass::put(&self.visual, h!("Scale.Y"), 1.0)?;
+        if total.is_zero() {
+            crate::glass::put(&self.visual, h!("Offset.Y"), 0.0)?;
+            return fade(&self.visual, None, 1.0, Duration::ZERO, Duration::ZERO);
+        }
+        let c = self.visual.Compositor()?;
+        let bloom = crate::glass::ease(&c)?;
+        let ay = c.CreateScalarKeyFrameAnimation()?;
+        ay.InsertKeyFrame(0.0, start_dy)?;
+        ay.InsertKeyFrameWithEasingFunction(0.65, 0.0, &bloom)?;
+        ay.InsertKeyFrame(1.0, 0.0)?;
+        ay.SetDuration(span(total))?;
+        self.visual.StartAnimation(h!("Offset.Y"), &ay)?;
+        let ao = c.CreateScalarKeyFrameAnimation()?;
+        ao.InsertKeyFrame(0.0, 0.0)?;
+        ao.InsertKeyFrameWithEasingFunction(0.18, 1.0, &bloom)?;
+        ao.InsertKeyFrame(1.0, 1.0)?;
+        ao.SetDuration(span(total))?;
+        self.visual.StartAnimation(h!("Opacity"), &ao)
+    }
+    /// Tuck smoothly back into the top-center screen bezel as the island collapses.
+    pub fn leave_island(&self, end_dy: f32, total: Duration) -> Result<()> {
+        self.gone.set(Some(Instant::now() + total));
+        if total.is_zero() {
+            return fade(&self.visual, None, 0.0, Duration::ZERO, Duration::ZERO);
+        }
+        let c = self.visual.Compositor()?;
+        let out = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
+        let ay = c.CreateScalarKeyFrameAnimation()?;
+        ay.InsertKeyFrame(0.0, 0.0)?;
+        ay.InsertKeyFrame(0.35, 0.0)?;
+        ay.InsertKeyFrameWithEasingFunction(1.0, end_dy, &out)?;
+        ay.SetDuration(span(total))?;
+        self.visual.StartAnimation(h!("Offset.Y"), &ay)?;
+        let ao = c.CreateScalarKeyFrameAnimation()?;
+        ao.InsertKeyFrame(0.0, 1.0)?;
+        ao.InsertKeyFrame(0.65, 1.0)?;
+        ao.InsertKeyFrameWithEasingFunction(1.0, 0.0, &out)?;
+        ao.SetDuration(span(total))?;
+        self.visual.StartAnimation(h!("Opacity"), &ao)
+    }
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.

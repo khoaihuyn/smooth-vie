@@ -168,6 +168,8 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
+    /// Whether the top Dynamic Island is currently on screen (auto-hidden when idle/paused).
+    pill_live: bool,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
@@ -232,6 +234,7 @@ impl Overlay {
             held: None,
             region: vec![],
             side: Side::Here,
+            pill_live: false,
             alone: false,
             unseen: false,
             kept_off: false,
@@ -315,6 +318,11 @@ impl Overlay {
         self.strip_at = None;
     }
 
+    /// Whether an island is currently visible and interactive on this screen.
+    pub fn shows_island(&self, st: &State, i: Island) -> bool {
+        self.side.shows(i) && !(i == Island::Pill && st.cfg.bar.top_pill() && !self.pill_live)
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
@@ -350,6 +358,8 @@ impl Overlay {
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
+        let top_pill = st.cfg.bar.top_pill();
+        let want_pill = self.side.shows(Island::Pill) && (!top_pill || st.dynamic_island_active() || grown.is_some_and(|(i, _)| i == Island::Pill));
 
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
@@ -357,6 +367,34 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
+                    if *i == Island::Pill && top_pill {
+                        if !want_pill {
+                            if self.pill_live {
+                                let leave = island_anim(motion, false);
+                                let _ = s.glass.shrink_island(s.shape(&cx, s.rect), leave);
+                                if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == Island::Pill) {
+                                    let _ = c.leave_island(-layout::DI_TOP * self.scale, leave);
+                                }
+                                s.what = What::Island(Island::Pill);
+                                self.pill_live = false;
+                            }
+                            self.bar.push((*i, s));
+                            continue;
+                        }
+                        if !self.pill_live {
+                            s.update(&cx, &what, *r, dirty, None)?;
+                            let enter = island_anim(motion, true);
+                            s.glass.bloom_island(s.shape(&cx, *r), enter)?;
+                            if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == Island::Pill) {
+                                self.bars.Children()?.Remove(&c.visual)?;
+                                self.bars.Children()?.InsertAtTop(&c.visual)?;
+                                c.enter_island(-layout::DI_TOP * self.scale, enter)?;
+                            }
+                            self.pill_live = true;
+                            self.bar.push((*i, s));
+                            continue;
+                        }
+                    }
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
@@ -383,9 +421,18 @@ impl Overlay {
                     let s = Surface::new(&cx, &self.style, size, &what, *r, anchor_of(*i))?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
-                    if first || !self.side.shows(*i) {
+                    let hidden = *i == Island::Pill && top_pill && !want_pill;
+                    if *i == Island::Pill && top_pill {
+                        self.pill_live = want_pill;
+                    }
+                    if first || !self.side.shows(*i) || hidden {
                         c.stow()?;
                         s.glass.show()?;
+                    } else if *i == Island::Pill && top_pill {
+                        s.glass.show()?;
+                        let enter = island_anim(motion, true);
+                        s.glass.bloom_island(s.shape(&cx, *r), enter)?;
+                        c.enter_island(-layout::DI_TOP * self.scale, enter)?;
                     } else {
                         s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
                     }
@@ -401,7 +448,7 @@ impl Overlay {
         }
 
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, |i| self.shows_island(st, i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -598,17 +645,17 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.shows_island(st, b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         // Keep the strip between the top screen edge and an expanded top Dynamic Island live so flinging to y = 0 keeps it open.
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0) && !matches!(b.1.what, What::Island(_)) && b.0 == Island::Pill && st.cfg.bar.top_pill()).map(|b| &b.1) {
+        for s in self.bar.iter().filter(|b| self.shows_island(st, b.0) && !matches!(b.1.what, What::Island(_)) && b.0 == Island::Pill && st.cfg.bar.top_pill()).map(|b| &b.1) {
             let r = px(rect(s.rect.x, 0.0, s.rect.w, s.rect.y + 2.0), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.shows_island(st, b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -678,7 +725,7 @@ impl Overlay {
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
         // An open panel covers its neighbours.
-        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
+        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.shows_island(st, b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
@@ -735,6 +782,16 @@ impl Overlay {
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
+            if i == Island::Pill && st.cfg.bar.top_pill() {
+                let total = island_anim(motion, on);
+                let _ = if on {
+                    s.glass.bloom_island(s.shape(&cx, s.rect), total).and_then(|_| c.enter_island(-layout::DI_TOP * self.scale, total))
+                } else {
+                    longest = longest.max(total);
+                    s.glass.shrink_island(s.shape(&cx, s.rect), total).and_then(|_| c.leave_island(-layout::DI_TOP * self.scale, total))
+                };
+                continue;
+            }
             let dy = if st.cfg.bar.island_edge(i) == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
@@ -768,7 +825,15 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let pill_was = was.shows(Island::Pill) && (!st.cfg.bar.top_pill() || self.pill_live);
+        let pill_now = side.shows(Island::Pill) && (!st.cfg.bar.top_pill() || st.dynamic_island_active());
+        if st.cfg.bar.top_pill() {
+            self.pill_live = pill_now;
+        }
+        let time = self.carry(st, motion, from, |i| {
+            let (before, after) = if i == Island::Pill && st.cfg.bar.top_pill() { (pill_was, pill_now) } else { (was.shows(i), side.shows(i)) };
+            Some(after).filter(|on| *on != before)
+        });
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -945,6 +1010,18 @@ impl Drop for Overlay {
         crate::drop::refuse(self.input);
         win::destroy(self.input);
         win::destroy(self.show);
+    }
+}
+
+/// Duration of the two-stage Dynamic Island entrance (`enter`) or exit (`!enter`).
+fn island_anim(motion: Motion, enter: bool) -> Duration {
+    if motion.reduced {
+        return Duration::ZERO;
+    }
+    if enter {
+        motion.popover().mul_f32(2.6).clamp(Duration::from_millis(380), Duration::from_millis(540))
+    } else {
+        motion.popover().mul_f32(1.9).clamp(Duration::from_millis(280), Duration::from_millis(400))
     }
 }
 

@@ -820,6 +820,9 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
+        if cx.st.cfg.bar.top_pill() && (matches!(what, What::Island(smooth_core::config::Island::Pill)) || crate::overlay::panel_owner(what) == Some(smooth_core::config::Island::Pill)) {
+            glass.set_obsidian(true);
+        }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
@@ -827,7 +830,7 @@ impl Surface {
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
-    fn shape(&self, cx: &Cx, r: Rect) -> Shape {
+    pub fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.

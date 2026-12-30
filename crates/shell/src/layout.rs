@@ -10,6 +10,8 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
+/// Top inset for the compact iPhone-style Dynamic Island notch.
+pub const DI_TOP: f32 = 4.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
@@ -82,9 +84,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             _ => bar::size(st, sh, *ctx, Island::Pill),
         };
         let w = pw.min((ctx.w - 2.0 * MARGIN).max(1.0));
-        let h = ph.min((ctx.h - STRIP - 2.0 * MARGIN).max(bar::PILL_H));
+        let h = ph.min((ctx.h - STRIP - MARGIN - DI_TOP).max(bar::DI_H));
         let x = ((ctx.w - w) / 2.0).round().clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-        out.push((Island::Pill, rect(x, MARGIN, w, h)));
+        out.push((Island::Pill, rect(x, DI_TOP, w, h)));
     }
     out
 }
@@ -105,14 +107,15 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
     let go_down = st.cfg.bar.edge == Edge::Top || st.cfg.bar.top_pill() && from.y < gap + s.1 + MARGIN;
-    let y = if go_down { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap } else { from.y.min(bottom + 3.0) - gap - s.1 };
+    let top_base = if st.cfg.bar.top_pill() { DI_TOP + bar::pill_height(st) - 3.0 } else { MARGIN + bar::PILL_H - 3.0 };
+    let y = if go_down { from.bottom().max(top_base) + gap } else { from.y.min(bottom + 3.0) - gap - s.1 };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     if st.cfg.bar.top_pill() && y < STRIP {
         let x = (x - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-        return rect(x, (MARGIN + bar::pill_height(st) + 4.0).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1);
+        return rect(x, (DI_TOP + bar::pill_height(st) + 4.0).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
@@ -276,7 +279,7 @@ mod tests {
         let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 620.0))));
         let p_rest = rest.iter().find(|x| x.0 == Island::Pill).unwrap().1;
         let p_open = open.iter().find(|x| x.0 == Island::Pill).unwrap().1;
-        assert_eq!((p_rest.y, p_open.y, p_open.w, p_open.h), (MARGIN, MARGIN, 456.0, 620.0));
+        assert_eq!((p_rest.y, p_rest.h, p_open.y, p_open.w, p_open.h), (DI_TOP, bar::DI_H, DI_TOP, 456.0, 620.0));
         assert!((p_rest.cx() - 960.0).abs() <= 1.0 && (p_open.cx() - 960.0).abs() <= 1.0);
         for (i, r) in &rest {
             if *i != Island::Pill {
