@@ -212,7 +212,7 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), st.cfg.look.blur)?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -274,7 +274,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), st.cfg.look.blur)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;

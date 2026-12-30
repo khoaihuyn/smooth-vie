@@ -557,3 +557,5 @@ Keyboard layout = Układ klawiatury
 More keyboard settings = Więcej ustawień klawiatury
 Dynamic Island at the top = Dynamic Island u góry
 Moves the pill to the top edge and opens it on hover = Przenosi pigułkę na górną krawędź i otwiera ją po najechaniu
+Blur = Rozmycie
+How strongly the background is blurred = Jak mocno tło jest rozmyte

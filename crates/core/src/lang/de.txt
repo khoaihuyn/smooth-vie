@@ -558,3 +558,5 @@ Keyboard layout = Tastaturlayout
 More keyboard settings = Weitere Tastatureinstellungen
 Dynamic Island at the top = Dynamic Island oben
 Moves the pill to the top edge and opens it on hover = Verschiebt die Pille an den oberen Rand und öffnet sie beim Darüberfahren
+Blur = Unschärfe
+How strongly the background is blurred = Wie stark der Hintergrund weichgezeichnet wird

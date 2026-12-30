@@ -223,9 +223,20 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            if let Some(q) = l.row(tr("Blur"), tr("How strongly the background is blurred"), 250.0) {
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                l.ui.slider(slider, cfg.look.blur, None, tr("Blur"), Slide::Blur);
+                let pct = (cfg.look.blur * 100.0).round() as u32;
+                let color = l.ui.c.text;
+                l.ui.right(&smooth_core::i18n::percent(pct), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 250.0) {
+                let range = Look::TINT_MAX - Look::TINT_MIN;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                l.ui.slider(slider, (cfg.look.tint - Look::TINT_MIN) / range, None, tr("Tint"), Slide::Tint);
+                let pct = (cfg.look.tint * 100.0).round() as u32;
+                let color = l.ui.c.text;
+                l.ui.right(&smooth_core::i18n::percent(pct), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");

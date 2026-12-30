@@ -557,3 +557,5 @@ Keyboard layout = Layout tastiera
 More keyboard settings = Altre impostazioni tastiera
 Dynamic Island at the top = Dynamic Island in alto
 Moves the pill to the top edge and opens it on hover = Sposta la pillola sul bordo superiore e la apre al passaggio del mouse
+Blur = Sfocatura
+How strongly the background is blurred = Quanto è sfocato lo sfondo

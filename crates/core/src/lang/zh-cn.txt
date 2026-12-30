@@ -560,3 +560,5 @@ Keyboard layout = 键盘布局
 More keyboard settings = 更多键盘设置
 Dynamic Island at the top = 顶部灵动岛
 Moves the pill to the top edge and opens it on hover = 将胶囊移至屏幕顶部边缘，悬停时自动展开
+Blur = 模糊度
+How strongly the background is blurred = 背景毛玻璃的模糊强度

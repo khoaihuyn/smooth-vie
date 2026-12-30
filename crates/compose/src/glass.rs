@@ -41,10 +41,12 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// Gaussian blur sigma in physical pixels applied across all live/wallpaper glass surfaces.
+    pub blur: f32,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, blur: f32) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
@@ -55,7 +57,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, blur: blur.clamp(0.0, 1.0) * 48.0 * scale })
     }
 }
 
@@ -211,33 +213,46 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        let clear_glass = self.shadowless.get();
+        let liquid = p.tint.0.a < 0.25;
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let sat = match (clear_glass, p.dark) {
+                    // Chain user-configurable GPU Gaussian blur + saturation boost over the live backdrop.
+                    let sat = match (liquid, p.dark) {
                         (true, true) => 1.75,
                         (false, true) => 1.55,
                         (_, false) => 1.35,
                     };
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, sat);
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
+                    let make = |sigma: f32| -> Result<CompositionEffectBrush> {
+                        let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                        let input: IGraphicsEffectSource = if sigma > 0.5 { Effect::blur(src.cast()?, sigma).cast()? } else { src.cast()? };
+                        let fx = Effect::saturation(input, sat);
+                        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                        brush.SetSourceParameter(h!("behind"), &behind)?;
+                        Ok(brush)
+                    };
+                    match make(s.blur).or_else(|_| make(0.0)) {
+                        Ok(brush) => self.backdrop.SetBrush(&brush)?,
+                        Err(_) => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+                    }
                 } else {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Wallpaper(b) => {
+                let blurred = if s.blur > 0.5 { blur_wallpaper(c, b, s.blur * 0.45).ok() } else { None };
+                match blurred {
+                    Some(brush) => self.backdrop.SetBrush(&brush)?,
+                    None => self.backdrop.SetBrush(b)?,
+                }
+            }
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.blur.max(s.shadow_reach * 0.6)))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
@@ -257,20 +272,18 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        let (t0, t1) = if clear_glass { (p.tint.0.alpha(p.tint.0.a * 0.42), p.tint.1.alpha(p.tint.1.a * 0.42)) } else { p.tint };
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(t0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(t1))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        let (r0, r1) = if clear_glass { (p.rim.alpha((p.rim.a * 1.4).min(0.24)), p.rim.alpha(p.rim.a * 0.45)) } else { (p.rim, p.rim.alpha(p.rim.a * 0.3)) };
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(r0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(r1))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.shadow.SetIsVisible(!clear_glass)?;
+        self.shadow.SetIsVisible(!self.shadowless.get())?;
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
@@ -590,4 +603,11 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+fn blur_wallpaper(c: &Compositor, b: &CompositionBrush, sigma: f32) -> Result<CompositionEffectBrush> {
+    let src = CompositionEffectSourceParameter::Create(h!("wall"))?;
+    let brush = c.CreateEffectFactory(&Effect::blur(src.cast()?, sigma))?.CreateBrush()?;
+    brush.SetSourceParameter(h!("wall"), b)?;
+    Ok(brush)
 }

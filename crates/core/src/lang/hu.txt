@@ -558,3 +558,5 @@ Keyboard layout = Billentyűzetkiosztás
 More keyboard settings = További billentyűzetbeállítások
 Dynamic Island at the top = Dynamic Island felül
 Moves the pill to the top edge and opens it on hover = A felső szélre helyezi a kapszulát, és rámutatáskor megnyitja
+Blur = Elmosás
+How strongly the background is blurred = Mennyire legyen elmosva a háttér

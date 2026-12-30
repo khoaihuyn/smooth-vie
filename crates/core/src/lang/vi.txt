@@ -561,3 +561,5 @@ Keyboard layout = Bố cục bàn phím
 More keyboard settings = Cài đặt bàn phím khác
 Dynamic Island at the top = Dynamic Island ở mép trên
 Moves the pill to the top edge and opens it on hover = Đưa viên thuốc lên mép trên màn hình và tự mở khi rê chuột vào
+Blur = Độ mờ kính
+How strongly the background is blurred = Mức độ làm mờ nền phía sau của kính trên toàn hệ thống

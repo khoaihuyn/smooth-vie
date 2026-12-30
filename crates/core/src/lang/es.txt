@@ -560,3 +560,5 @@ Keyboard layout = Distribución de teclado
 More keyboard settings = Más configuración de teclado
 Dynamic Island at the top = Dynamic Island arriba
 Moves the pill to the top edge and opens it on hover = Mueve la píldora al borde superior y la abre al pasar el cursor
+Blur = Desenfoque
+How strongly the background is blurred = Cuánto se desenfoca el fondo

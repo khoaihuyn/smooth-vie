@@ -558,3 +558,5 @@ Keyboard layout = Rozložení klávesnice
 More keyboard settings = Další nastavení klávesnice
 Dynamic Island at the top = Dynamic Island nahoře
 Moves the pill to the top edge and opens it on hover = Přesune pilulku na horní okraj a otevře ji po najetí myší
+Blur = Rozmazání
+How strongly the background is blurred = Jak silně je pozadí rozmazané

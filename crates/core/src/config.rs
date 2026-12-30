@@ -171,8 +171,10 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.04 (crystal-clear liquid glass) – 0.95 (nearly solid).
     pub tint: f32,
+    /// 0.0 (crispest backdrop) – 1.0 (deep creamy Gaussian blur) across the whole system.
+    pub blur: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -180,6 +182,13 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+}
+
+impl Look {
+    pub const TINT_MIN: f32 = 0.04;
+    pub const TINT_MAX: f32 = 0.95;
+    pub const BLUR_MIN: f32 = 0.0;
+    pub const BLUR_MAX: f32 = 1.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -342,6 +351,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            blur: 0.35,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -472,7 +482,8 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(Look::TINT_MIN, Look::TINT_MAX) } else { 0.62 };
+        self.look.blur = if self.look.blur.is_finite() { self.look.blur.clamp(Look::BLUR_MIN, Look::BLUR_MAX) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -572,7 +583,11 @@ mod tests {
     #[test]
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (Look::TINT_MAX, "", 2));
+        assert_eq!(Config::parse("[look]\ntint = 0.0\nblur = -1.0\n").look.tint, Look::TINT_MIN);
+        assert_eq!(Config::parse("[look]\nblur = -1.0\n").look.blur, Look::BLUR_MIN);
+        assert_eq!(Config::parse("[look]\nblur = 3.0\n").look.blur, Look::BLUR_MAX);
+        assert_eq!(Config::parse("[look]\ntint = 0.14\nblur = 0.6\n").look.blur, 0.6);
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }
